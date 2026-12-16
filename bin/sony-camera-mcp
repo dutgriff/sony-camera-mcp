@@ -1,0 +1,11 @@
+#!/bin/sh
+# Starts the Sony Camera MCP server on stdio.
+# MCP clients launched from the Dock may not have nvm's node on PATH, so load nvm if needed.
+# Nothing may be written to stdout before the server starts (it carries the MCP protocol).
+DIR="$(cd "$(dirname "$0")/.." && pwd)"
+if ! command -v node >/dev/null 2>&1; then
+  export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
+  # shellcheck disable=SC1091
+  [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh" >/dev/null 2>&1
+fi
+exec node "$DIR/dist/index.js" "$@"

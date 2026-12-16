@@ -1,0 +1,8 @@
+node_modules/
+dist/
+native/build/
+native/vendor/
+*.log
+.DS_Store
+.env
+.env.*

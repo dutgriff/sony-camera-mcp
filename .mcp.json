@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "sony-camera": {
+      "command": "./bin/sony-camera-mcp",
+      "args": []
+    }
+  }
+}
