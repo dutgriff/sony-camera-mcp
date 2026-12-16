@@ -237,13 +237,43 @@ export class Camera {
   async setProperty(name: string, value: number): Promise<SetResult> {
     await this.ensureConnected();
     try {
-      return await this.bridge.call<SetResult>("set", { name, value });
+      const first = await this.bridge.call<SetResult>("set", { name, value });
+      if (first.confirmed || first.after.kind !== "list") return first;
+      return await this.correctByStepping(name, value, first);
     } catch (e) {
       if (e instanceof BridgeError && e.code === "NOT_SETTABLE") {
         throw new BridgeError("NOT_SETTABLE", `${e.message} ${await this.notSettableReason(name)}`, e.data);
       }
       throw e;
     }
+  }
+
+  /**
+   * Some list settings (seen with shutter speed on the A7 IV in movie mode) are applied by the
+   * camera as "move N notches", where N is counted in the list the camera reports. That list can
+   * contain values the current mode skips (e.g. 1/48 and 1/96 outside 24p), so a direct set
+   * overshoots. Moving one list position at a time always moves exactly one real notch, so we
+   * walk the rest of the way, and stop if we pass the target (it isn't reachable in this mode).
+   */
+  private async correctByStepping(name: string, target: number, first: SetResult): Promise<SetResult> {
+    const list = first.after.setValues ?? first.after.values ?? [];
+    const targetIdx = list.indexOf(target);
+    let last = first;
+    let current = first.after.current as number;
+    let prevDirection = 0;
+    for (let step = 0; step < 60 && targetIdx >= 0; step++) {
+      const idx = list.indexOf(current);
+      if (idx < 0 || idx === targetIdx) break;
+      const direction = Math.sign(targetIdx - idx);
+      if (prevDirection && direction !== prevDirection) break; // passed the target: not reachable
+      prevDirection = direction;
+      const next = await this.bridge.call<SetResult>("set", { name, value: list[idx + direction] });
+      const reached = next.after.current as number;
+      last = next;
+      if (reached === current) break; // camera didn't move; give up
+      current = reached;
+    }
+    return { ...last, before: first.before, changed: true, confirmed: current === target };
   }
 
   // ---- status -------------------------------------------------------------
@@ -468,7 +498,7 @@ function describeSet(label: string, r: SetResult, fmt: (v: number) => string): s
   const after = fmt(r.after.current as number);
   if (!r.changed) return `${label}: already ${after} (no change needed).`;
   if (r.confirmed) return `${label}: ${before} → ${after} (confirmed by reading it back).`;
-  return `${label}: asked for a change from ${before}, but the camera now reports ${after}. It may not have accepted the value.`;
+  return `${label}: changed from ${before}, but the camera is now at ${after}, not the requested value. That value is probably not available in the camera's current mode or frame rate (e.g. 1/48 is only offered for 24p); ${after} is the closest it would take.`;
 }
 
 function nearest(values: number[], wanted: number): number {

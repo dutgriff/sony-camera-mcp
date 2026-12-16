@@ -6,8 +6,9 @@
 //   npm run smoke -- --write           also changes white balance, AWB lock, ISO and exposure
 //                                      compensation, then puts every one back as it was
 //   npm run smoke -- --frame out.jpg   save the live view frame to a file
+//   npm run smoke -- --record          also records a ~5 second test clip (start, wait, stop)
 //
-// It never starts or stops recording.
+// It only records when --record is given.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { writeFileSync } from "node:fs";
@@ -17,6 +18,7 @@ const args = process.argv.slice(2);
 const write = args.includes("--write");
 const frameIdx = args.indexOf("--frame");
 const framePath = frameIdx >= 0 ? args[frameIdx + 1] : undefined;
+const record = args.includes("--record");
 
 const transport = new StdioClientTransport({
   command: process.execPath,
@@ -67,7 +69,36 @@ if (write) {
     await call("set_exposure", { iso: "AUTO" });
     await call("set_exposure", { exposure_compensation: -0.7 });
     await call("set_exposure", { exposure_compensation: evBefore });
+    // Aperture and shutter speed only when the mode dial allows them (A/S/M).
+    const ap = statusText.match(/Aperture: f\/([0-9.]+) \[settable\]/);
+    if (ap) {
+      const original = Number(ap[1]);
+      await call("set_exposure", { aperture: original === 4 ? 5.6 : 4 });
+      await call("set_exposure", { aperture: original });
+    }
+    const sh = statusText.match(/Shutter speed: (\S+) \[settable\]/);
+    if (sh) {
+      const original = sh[1];
+      await call("set_exposure", { shutter_speed: original === "1/50" ? "1/100" : "1/50" });
+      await call("set_exposure", { shutter_speed: original });
+    }
     await call("camera_status");
+  }
+}
+
+if (record) {
+  await call("start_recording");
+  await new Promise((r) => setTimeout(r, 5000));
+  const during = await call("camera_status");
+  if (!/Recording: RECORDING/.test(during.content[0].text)) {
+    failures++;
+    console.log("UNEXPECTED: status did not show RECORDING while recording.");
+  }
+  await call("stop_recording");
+  const after = await call("camera_status");
+  if (!/Recording: not recording/.test(after.content[0].text)) {
+    failures++;
+    console.log("UNEXPECTED: status did not show 'not recording' after stopping.");
   }
 }
 

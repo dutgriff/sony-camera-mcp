@@ -444,10 +444,17 @@ static Value methodGet(const Value& params) {
     requireConnected();
     Value props = Value::array();
     if (params["names"].isArray()) {
+        // One unsupported property must not fail the whole batch.
         for (const auto& n : params["names"].items()) {
             Value p = Value::object();
             p.set("name", n.asString());
-            props.push(snapshotToJson(readProperty(resolveCode(p))));
+            try {
+                props.push(snapshotToJson(readProperty(resolveCode(p))));
+            } catch (const BridgeError& e) {
+                Value v = Value::object();
+                v.set("name", n.asString()).set("available", false).set("error", e.message);
+                props.push(v);
+            }
         }
     } else {
         props.push(snapshotToJson(readProperty(resolveCode(params))));
