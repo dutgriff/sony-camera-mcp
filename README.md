@@ -36,7 +36,8 @@ Other scripts:
 - `npm start`: run the server on stdio.
 - `npm run dev`: build the bridge, then watch and recompile the TypeScript.
 - `npm run smoke`: end-to-end test through a real MCP client (read-only).
-- `npm run smoke -- --write`: also changes white balance, AWB lock, ISO and exposure compensation, then restores each one. Run this only with white balance and ISO on AUTO. It never records.
+- `npm run smoke -- --write`: also changes white balance, AWB lock, ISO and exposure compensation, plus aperture and shutter speed when the dial allows them, then restores each one. Run this only with white balance and ISO on AUTO.
+- `npm run smoke -- --record`: records a 5-second test clip to the card (start, check status, stop).
 
 ## Use with Claude Code
 
@@ -61,6 +62,8 @@ Sony cameras only accept remote changes that the physical mode dial allows:
 | M | ✓ | ✓ | ✓ | ✓ |
 
 For long recordings, use **M** with a fixed ISO and a fixed Kelvin white balance.
+
+Note on shutter speed: in movie mode the A7 IV lists 1/48 and 1/96 even when the frame rate doesn't use them, and it applies a change as a number of notches counted in that list. A direct jump can therefore overshoot. `set_exposure` corrects this by stepping one notch at a time until it reaches the requested value, and says so if the value isn't available in the current frame rate.
 
 ## How it works
 
