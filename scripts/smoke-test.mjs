@@ -42,6 +42,7 @@ const tools = await client.listTools();
 console.log("Tools:", tools.tools.map((t) => t.name).join(", "));
 
 const status = await call("camera_status");
+await call("camera_report");
 for (const s of ["white_balance", "color_temperature", "awb_lock", "iso", "aperture", "shutter_speed", "exposure_compensation"]) {
   await call("get_setting_options", { setting: s });
 }

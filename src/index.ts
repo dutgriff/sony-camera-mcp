@@ -6,6 +6,8 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { BridgeClient, BridgeError } from "./bridge.js";
 import { Camera, WHITE_BALANCE_PRESETS, type SettingKey } from "./camera.js";
+import { GROUPS, GROUP_IDS } from "./catalog.js";
+import { settingsReport } from "./report.js";
 
 const bridge = new BridgeClient();
 const camera = new Camera(bridge);
@@ -41,6 +43,25 @@ server.registerTool(
       const s = await camera.status();
       return text(s.text);
     }),
+);
+
+server.registerTool(
+  "camera_report",
+  {
+    title: "Full camera settings readout",
+    description:
+      "Reads the camera's settings in plain words, grouped by area: " +
+      GROUPS.map((g) => `${g.id} (${g.title.toLowerCase()})`).join(", ") +
+      ". Each value is marked [settable] with its options when it can be changed from the computer. Read-only. " +
+      "Use it to answer 'what is my camera set to?', to troubleshoot a strange image (look for a setting that is off, " +
+      "e.g. a picture profile, a crop mode, a white balance shift or a slow shutter), or before planning a shoot. " +
+      "Pass groups to read only some areas; omit it for everything (about 120 lines).",
+    inputSchema: {
+      groups: z.array(z.enum(GROUP_IDS)).optional().describe("Areas to include; default all"),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  ({ groups }) => run(async () => text(await settingsReport(camera, groups))),
 );
 
 const settingKeys = ["white_balance", "color_temperature", "awb_lock", "iso", "aperture", "shutter_speed", "exposure_compensation"] as const;

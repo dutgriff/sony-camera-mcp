@@ -227,6 +227,27 @@ struct PropertySnapshot {
     std::vector<int64_t> setValues;
 };
 
+static PropertySnapshot snapshotFrom(const SDK::CrDeviceProperty& p) {
+    PropertySnapshot snap;
+    snap.code = p.GetCode();
+    snap.available = true;
+    snap.dataType = p.GetValueType();
+    snap.getEnabled = p.IsGetEnableCurrentValue();
+    snap.setEnabled = p.IsSetEnableCurrentValue();
+    snap.enableFlag = p.GetPropertyEnableFlag();
+    snap.variableFlag = p.GetPropertyVariableFlag();
+    if (snap.dataType == SDK::CrDataType_STR) {
+        snap.isString = true;
+        uint16_t* s = p.GetCurrentStr();
+        if (s && s[0] > 0) snap.currentStr = utf16ToUtf8(s + 1, s[0]);
+    } else {
+        snap.current = typedValue(snap.dataType, p.GetCurrentValue());
+        snap.values = decodeValueList(snap.dataType, p.GetValues(), p.GetValueSize());
+        snap.setValues = decodeValueList(snap.dataType, p.GetSetValues(), p.GetSetValueSize());
+    }
+    return snap;
+}
+
 static PropertySnapshot readProperty(uint32_t code) {
     PropertySnapshot snap;
     snap.code = code;
@@ -236,22 +257,8 @@ static PropertySnapshot readProperty(uint32_t code) {
     SDK::CrError err = SDK::GetSelectDeviceProperties(S.handle, 1, &c, &list, &n);
     if (err) fail("SDK_ERROR", "GetSelectDeviceProperties failed: " + sdkErrorText(err));
     if (list && n >= 1) {
-        const SDK::CrDeviceProperty& p = list[0];
-        snap.available = true;
-        snap.dataType = p.GetValueType();
-        snap.getEnabled = p.IsGetEnableCurrentValue();
-        snap.setEnabled = p.IsSetEnableCurrentValue();
-        snap.enableFlag = p.GetPropertyEnableFlag();
-        snap.variableFlag = p.GetPropertyVariableFlag();
-        if (snap.dataType == SDK::CrDataType_STR) {
-            snap.isString = true;
-            uint16_t* s = p.GetCurrentStr();
-            if (s && s[0] > 0) snap.currentStr = utf16ToUtf8(s + 1, s[0]);
-        } else {
-            snap.current = typedValue(snap.dataType, p.GetCurrentValue());
-            snap.values = decodeValueList(snap.dataType, p.GetValues(), p.GetValueSize());
-            snap.setValues = decodeValueList(snap.dataType, p.GetSetValues(), p.GetSetValueSize());
-        }
+        snap = snapshotFrom(list[0]);
+        snap.code = code;
     }
     if (list) SDK::ReleaseDeviceProperties(S.handle, list);
     return snap;
@@ -464,6 +471,21 @@ static Value methodGet(const Value& params) {
     return r;
 }
 
+// Every property the camera reports right now, in one SDK call.
+static Value methodGetAll(const Value&) {
+    requireConnected();
+    SDK::CrDeviceProperty* list = nullptr;
+    CrInt32 n = 0;
+    SDK::CrError err = SDK::GetDeviceProperties(S.handle, &list, &n);
+    if (err) fail("SDK_ERROR", "GetDeviceProperties failed: " + sdkErrorText(err));
+    Value props = Value::array();
+    for (CrInt32 i = 0; list && i < n; ++i) props.push(snapshotToJson(snapshotFrom(list[i])));
+    if (list) SDK::ReleaseDeviceProperties(S.handle, list);
+    Value r = Value::object();
+    r.set("properties", props);
+    return r;
+}
+
 static Value methodSet(const Value& params) {
     requireConnected();
     uint32_t code = resolveCode(params);
@@ -602,6 +624,7 @@ static Value dispatch(const std::string& method, const Value& params) {
     if (method == "connect") return methodConnect(params);
     if (method == "disconnect") return methodDisconnect(params);
     if (method == "get") return methodGet(params);
+    if (method == "get_all") return methodGetAll(params);
     if (method == "set") return methodSet(params);
     if (method == "live_view") return methodLiveView(params);
     if (method == "movie_record") return methodMovieRecord(params);

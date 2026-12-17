@@ -15,7 +15,7 @@
   ],
   "scripts": {
     "build": "npm run build:native && npm run build:ts",
-    "build:native": "node scripts/prepare-sdk.mjs && make -C native",
+    "build:native": "node scripts/prepare-sdk.mjs && make -C native && node scripts/gen-enums.mjs",
     "build:ts": "tsc -p tsconfig.json",
     "dev": "npm run build:native && tsc -p tsconfig.json --watch",
     "start": "node dist/index.js",
