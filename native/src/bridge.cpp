@@ -88,6 +88,15 @@ struct State {
     std::string model;
     std::string id;
     std::set<uint32_t> changedCodes;  // codes reported by OnPropertyChangedCodes since last cleared
+    int controlMode = 0;              // CrSdkControlMode used for the current connection
+    // Remote transfer results (OnNotifyRemoteTransferResult)
+    uint64_t transferSeq = 0;
+    uint32_t transferNotify = 0;
+    std::string transferFile;
+    std::vector<uint8_t> transferData;
+    // Post view (OnNotifyPostViewImage)
+    std::string postViewFile;
+    uint32_t postViewSize = 0;
 };
 
 static State S;
@@ -133,6 +142,46 @@ public:
         Value ev = Value::object();
         ev.set("event", "warning").set("code", static_cast<int64_t>(warning)).set("message", CrErrorString(warning));
         writeLine(ev);
+    }
+
+    void OnWarningExt(CrInt32u warning, CrInt32 p1, CrInt32 p2, CrInt32 p3) override {
+        Value ev = Value::object();
+        ev.set("event", "warning").set("code", static_cast<int64_t>(warning)).set("message", CrErrorString(warning));
+        ev.set("param1", static_cast<int64_t>(p1)).set("param2", static_cast<int64_t>(p2)).set("param3", static_cast<int64_t>(p3));
+        writeLine(ev);
+    }
+
+    void OnNotifyRemoteTransferResult(CrInt32u notify, CrInt32u, CrChar* filename) override {
+        if (notify == SDK::CrNotify_RemoteTransfer_InProgress) return;
+        {
+            std::lock_guard<std::mutex> lock(S.m);
+            S.transferNotify = notify;
+            S.transferFile = filename ? std::string(filename) : "";
+            S.transferData.clear();
+            ++S.transferSeq;
+        }
+        S.cv.notify_all();
+    }
+
+    void OnNotifyRemoteTransferResult(CrInt32u notify, CrInt32u, CrInt8u* data, CrInt64u size) override {
+        if (notify == SDK::CrNotify_RemoteTransfer_InProgress) return;
+        {
+            std::lock_guard<std::mutex> lock(S.m);
+            S.transferNotify = notify;
+            S.transferFile.clear();
+            S.transferData.assign(data, data + (data ? size : 0));
+            ++S.transferSeq;
+        }
+        S.cv.notify_all();
+    }
+
+    void OnNotifyPostViewImage(CrChar* filename, CrInt32u size) override {
+        {
+            std::lock_guard<std::mutex> lock(S.m);
+            S.postViewFile = filename ? std::string(filename) : "";
+            S.postViewSize = size;
+        }
+        S.cv.notify_all();
     }
 
     void OnPropertyChangedCodes(CrInt32u num, CrInt32u* codes) override {
@@ -407,8 +456,11 @@ static Value methodConnect(const Value& params) {
         S.id = infoJson["id"].asString();
         S.changedCodes.clear();
     }
-    err = SDK::Connect(const_cast<SDK::ICrCameraObjectInfo*>(info), &g_callback, &S.handle, SDK::CrSdkControlMode_Remote,
-                       SDK::CrReconnecting_ON);
+    // "remote" (default) or "remote_transfer" (remote control plus card file access).
+    const std::string& modeName = params["mode"].isString() ? params["mode"].asString() : std::string("remote");
+    SDK::CrSdkControlMode mode = modeName == "remote_transfer" ? SDK::CrSdkControlMode_RemoteTransfer : SDK::CrSdkControlMode_Remote;
+    S.controlMode = static_cast<int>(mode);
+    err = SDK::Connect(const_cast<SDK::ICrCameraObjectInfo*>(info), &g_callback, &S.handle, mode, SDK::CrReconnecting_ON);
     e->Release();
     if (err) {
         std::lock_guard<std::mutex> lock(S.m);
@@ -614,6 +666,212 @@ static Value methodMovieRecord(const Value& params) {
     return r;
 }
 
+
+// ---------------------------------------------------------------------------
+// Commands and control codes
+
+// Post view: SDK-side settings so the shot's post-view image is offered through RAM
+// (OnNotifyPostViewImage + PullPostViewImage). The camera sends it only when
+// StillImageStoreDestination includes the host PC (a camera setting, set with set_setting).
+static Value methodPostViewSetup(const Value& params) {
+    requireConnected();
+    const std::string& dir = params["dir"].asString();
+    Value r = Value::object();
+    SDK::CrError err = SDK::SetSaveInfo(S.handle, const_cast<CrChar*>(dir.c_str()), const_cast<CrChar*>(""), -1);
+    if (err) fail("SDK_ERROR", "SetSaveInfo failed: " + sdkErrorText(err));
+    if (S.controlMode == SDK::CrSdkControlMode_RemoteTransfer) {
+        err = SDK::SetDeviceSetting(S.handle, SDK::Setting_Key_EnablePostView, SDK::CrDeviceSetting_Enable);
+        if (err) fail("SDK_ERROR", "SetDeviceSetting(EnablePostView) failed: " + sdkErrorText(err));
+    }
+    err = SDK::SetDeviceSetting(S.handle, SDK::Setting_Key_PostViewTransferringType, SDK::CrPostViewTransferring_UserSelect_RAM);
+    if (err) fail("SDK_ERROR", "SetDeviceSetting(PostViewTransferringType) failed: " + sdkErrorText(err));
+    r.set("ok", true);
+    return r;
+}
+
+static Value methodPostView(const Value& params) {
+    requireConnected();
+    uint32_t size;
+    std::string file;
+    {
+        std::unique_lock<std::mutex> lock(S.m);
+        int waitMs = params["waitMs"].isNumber() ? static_cast<int>(params["waitMs"].asInt()) : 0;
+        if (waitMs > 0 && S.postViewSize == 0)
+            S.cv.wait_for(lock, std::chrono::milliseconds(waitMs), [] { return S.postViewSize != 0; });
+        size = S.postViewSize;
+        file = S.postViewFile;
+    }
+    if (!size) fail("NO_POST_VIEW", "The SDK has not reported a post-view image (OnNotifyPostViewImage) on this connection.");
+    std::vector<CrInt8u> buf(size);
+    SDK::CrError err = SDK::PullPostViewImage(S.handle, buf.data(), size);
+    if (err) fail("SDK_ERROR", "PullPostViewImage failed: " + sdkErrorText(err));
+    Value r = Value::object();
+    r.set("file", file).set("mimeType", "image/jpeg").set("bytes", static_cast<int64_t>(size));
+    r.set("data", base64(buf.data(), size));
+    return r;
+}
+
+static Value controlCodeJson(const SDK::CrControlCodeInfo& c) {
+    Value v = Value::object();
+    v.set("code", static_cast<int64_t>(c.GetCode()));
+    v.set("name", CrControlCodeString(c.GetCode()));
+    v.set("valueType", static_cast<int64_t>(c.GetValueType()));
+    bool isRange = (c.GetValueType() & SDK::CrDataType_RangeBit) != 0;
+    v.set("kind", c.GetValueType() == SDK::CrDataType_STR ? "string" : isRange ? "range" : "list");
+    if (c.GetValueType() != SDK::CrDataType_STR) v.set("values", int64Array(decodeValueList(c.GetValueType(), c.GetValues(), c.GetValueSize())));
+    return v;
+}
+
+static Value methodControlCodes(const Value&) {
+    requireConnected();
+    SDK::CrControlCodeInfo* infos = nullptr;
+    CrInt32u n = 0;
+    SDK::CrError err = SDK::GetSupportedControlCodes(S.handle, &infos, &n);
+    if (err) fail("SDK_ERROR", "GetSupportedControlCodes failed: " + sdkErrorText(err));
+    Value list = Value::array();
+    for (CrInt32u i = 0; infos && i < n; ++i) list.push(controlCodeJson(infos[i]));
+    if (infos) SDK::ReleaseControlCodes(S.handle, infos);
+    Value r = Value::object();
+    r.set("controlCodes", list);
+    return r;
+}
+
+static Value methodControlCode(const Value& params) {
+    requireConnected();
+    if (!params["code"].isNumber()) fail("BAD_REQUEST", "Pass the numeric CrControlCode as \"code\".");
+    auto code = static_cast<SDK::CrControlCode>(params["code"].asInt());
+    SDK::CrError err;
+    if (params["text"].isString()) {
+        const std::string& t = params["text"].asString();
+        std::vector<CrInt16u> w(t.begin(), t.end());  // ASCII text
+        w.push_back(0);
+        err = SDK::ExecuteControlCodeString(S.handle, code, static_cast<CrInt16u>(w.size()), w.data());
+    } else {
+        err = SDK::ExecuteControlCodeValue(S.handle, code, static_cast<CrInt64u>(parseValue(params["value"])));
+    }
+    if (err) fail("CONTROL_CODE_FAILED", "Control code failed: " + sdkErrorText(err));
+    Value r = Value::object();
+    r.set("sent", true);
+    return r;
+}
+
+// ---------------------------------------------------------------------------
+// Card files (remote transfer mode)
+
+static void requireTransferMode() {
+    requireConnected();
+    if (S.controlMode != SDK::CrSdkControlMode_RemoteTransfer)
+        fail("WRONG_MODE", "Card file access needs the connection in remote_transfer mode.");
+}
+
+static SDK::CrSlotNumber slotParam(const Value& params) {
+    int64_t slot = params["slot"].isNumber() ? params["slot"].asInt() : 1;
+    if (slot != 1 && slot != 2) fail("BAD_REQUEST", "slot must be 1 or 2.");
+    return static_cast<SDK::CrSlotNumber>(slot);
+}
+
+static std::string dateText(const SDK::CrCaptureDate& d) {
+    char buf[32];
+    std::snprintf(buf, sizeof buf, "%04u-%02u-%02u %02u:%02u:%02u", d.year, d.month, d.day, d.hour, d.minute, d.sec);
+    return buf;
+}
+
+static Value methodContents(const Value& params) {
+    requireTransferMode();
+    SDK::CrSlotNumber slot = slotParam(params);
+    SDK::CrCaptureDate any;
+    SDK::CrContentsInfo* list = nullptr;
+    CrInt32u n = 0;
+    SDK::CrError err = SDK::GetRemoteTransferContentsInfoList(S.handle, slot, SDK::CrGetContentsInfoListType_All, &any, 0, &list, &n);
+    if (err) fail("SDK_ERROR", "GetRemoteTransferContentsInfoList failed: " + sdkErrorText(err));
+    Value items = Value::array();
+    for (CrInt32u i = 0; list && i < n; ++i) {
+        const SDK::CrContentsInfo& c = list[i];
+        Value v = Value::object();
+        v.set("contentId", static_cast<int64_t>(c.contentId));
+        v.set("created", dateText(c.creationDatetimeLocaltime));
+        v.set("groupType", static_cast<int64_t>(c.groupType));
+        v.set("protected", c.protectionStatus);
+        Value files = Value::array();
+        for (CrInt32u f = 0; c.files && f < c.filesNum; ++f) {
+            const SDK::CrContentsFile& cf = c.files[f];
+            Value fv = Value::object();
+            fv.set("fileId", static_cast<int64_t>(cf.fileId));
+            fv.set("path", cf.filePath ? std::string(reinterpret_cast<const char*>(cf.filePath), strnlen(reinterpret_cast<const char*>(cf.filePath), cf.filePathLength)) : "");
+            fv.set("format", static_cast<int64_t>(cf.fileFormat));
+            fv.set("size", static_cast<int64_t>(cf.fileSize));
+            files.push(fv);
+        }
+        v.set("files", files);
+        items.push(v);
+    }
+    if (list) SDK::ReleaseRemoteTransferContentsInfoList(S.handle, list);
+    Value r = Value::object();
+    r.set("contents", items);
+    return r;
+}
+
+// Wait for the next OnNotifyRemoteTransferResult after `seq`.
+static uint32_t waitTransfer(uint64_t seq, int timeoutMs) {
+    std::unique_lock<std::mutex> lock(S.m);
+    if (!S.cv.wait_for(lock, std::chrono::milliseconds(timeoutMs), [&] { return S.transferSeq > seq; }))
+        fail("TIMEOUT", "Timed out waiting for the camera to finish the transfer.");
+    return S.transferNotify;
+}
+
+static uint64_t currentTransferSeq() {
+    std::lock_guard<std::mutex> lock(S.m);
+    return S.transferSeq;
+}
+
+static Value methodDownload(const Value& params) {
+    requireTransferMode();
+    SDK::CrSlotNumber slot = slotParam(params);
+    const std::string& dir = params["dir"].asString();
+    if (dir.empty()) fail("BAD_REQUEST", "dir is required.");
+    uint64_t seq = currentTransferSeq();
+    SDK::CrError err = SDK::GetRemoteTransferContentsDataFile(
+        S.handle, slot, static_cast<CrInt32u>(params["contentId"].asInt()), static_cast<CrInt32u>(params["fileId"].asInt()),
+        0x1000000, const_cast<CrChar*>(dir.c_str()), nullptr);
+    if (err) fail("SDK_ERROR", "GetRemoteTransferContentsDataFile failed: " + sdkErrorText(err));
+    int timeoutMs = params["timeoutMs"].isNumber() ? static_cast<int>(params["timeoutMs"].asInt()) : 600000;
+    uint32_t notify = waitTransfer(seq, timeoutMs);
+    Value r = Value::object();
+    r.set("ok", notify == SDK::CrNotify_RemoteTransfer_Result_OK).set("notify", CrErrorString(notify));
+    std::lock_guard<std::mutex> lock(S.m);
+    r.set("file", S.transferFile);
+    return r;
+}
+
+static Value methodPreview(const Value& params) {
+    requireTransferMode();
+    SDK::CrSlotNumber slot = slotParam(params);
+    const std::string& t = params["type"].isString() ? params["type"].asString() : std::string("thumbnail");
+    auto type = t == "screennail" ? SDK::CrGetContentsCompressedDataType_Screennail : SDK::CrGetContentsCompressedDataType_Thumbnail;
+    uint64_t seq = currentTransferSeq();
+    SDK::CrError err = SDK::GetRemoteTransferContentsCompressedData(
+        S.handle, slot, static_cast<CrInt32u>(params["contentId"].asInt()), static_cast<CrInt32u>(params["fileId"].asInt()), type);
+    if (err) fail("SDK_ERROR", "GetRemoteTransferContentsCompressedData failed: " + sdkErrorText(err));
+    uint32_t notify = waitTransfer(seq, 30000);
+    std::lock_guard<std::mutex> lock(S.m);
+    if (notify != SDK::CrNotify_RemoteTransfer_Result_OK || S.transferData.empty())
+        fail("TRANSFER_FAILED", "Camera reported: " + CrErrorString(notify));
+    Value r = Value::object();
+    r.set("mimeType", "image/jpeg").set("bytes", static_cast<int64_t>(S.transferData.size()));
+    r.set("data", base64(S.transferData.data(), S.transferData.size()));
+    return r;
+}
+
+static Value methodDelete(const Value& params) {
+    requireTransferMode();
+    SDK::CrSlotNumber slot = slotParam(params);
+    SDK::CrError err = SDK::DeleteRemoteTransferContentsFile(S.handle, slot, static_cast<CrInt32u>(params["contentId"].asInt()));
+    if (err) fail("SDK_ERROR", "DeleteRemoteTransferContentsFile failed: " + sdkErrorText(err));
+    Value r = Value::object();
+    r.set("deleted", true);
+    return r;
+}
+
 // ---------------------------------------------------------------------------
 // Main loop
 
@@ -628,6 +886,14 @@ static Value dispatch(const std::string& method, const Value& params) {
     if (method == "set") return methodSet(params);
     if (method == "live_view") return methodLiveView(params);
     if (method == "movie_record") return methodMovieRecord(params);
+    if (method == "post_view_setup") return methodPostViewSetup(params);
+    if (method == "post_view") return methodPostView(params);
+    if (method == "control_codes") return methodControlCodes(params);
+    if (method == "control_code") return methodControlCode(params);
+    if (method == "contents") return methodContents(params);
+    if (method == "download") return methodDownload(params);
+    if (method == "preview") return methodPreview(params);
+    if (method == "delete") return methodDelete(params);
     fail("UNKNOWN_METHOD", "Unknown method: " + method);
 }
 

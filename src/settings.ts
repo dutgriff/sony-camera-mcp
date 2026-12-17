@@ -4,6 +4,7 @@ import { BridgeError } from "./bridge.js";
 import type { Camera, Property, SetResult } from "./camera.js";
 import { GROUPS } from "./catalog.js";
 import { decodeValue, hasEnum } from "./report.js";
+import { enumFromDoc, getEnums, propertyDoc, propertyOutline } from "./sdkdocs.js";
 
 const CATALOG_DECODERS: Record<string, string> = Object.fromEntries(
   GROUPS.flatMap((g) => g.entries.map((e) => [e.prop, e.decode])),
@@ -23,7 +24,9 @@ const SPECIAL: Record<string, string> = {
 function decoderFor(name: string): string | undefined {
   const d = SPECIAL[name] ?? CATALOG_DECODERS[name];
   if (d && d !== "number" && d !== "text") return d;
-  return hasEnum(`Cr${name}`) ? `enum:Cr${name}` : undefined;
+  if (hasEnum(`Cr${name}`)) return `enum:Cr${name}`;
+  const fromDoc = enumFromDoc(propertyDoc(name));
+  return fromDoc ? `enum:${fromDoc}` : undefined;
 }
 
 function show(name: string, v: number | string | undefined, p: Property): string {
@@ -39,10 +42,19 @@ function allowedOf(p: Property): number[] {
   return p.setValues?.length ? p.setValues : (p.values ?? []);
 }
 
+/** The SDK's CrPropertyEnableFlag for the property, by its SDK name (True, False, DisplayOnly, SetOnly, NotSupported). */
+function enableFlag(p: Property): string {
+  const f = p.enableFlag;
+  if (f === undefined) return "";
+  const label = getEnums().CrPropertyEnableFlag?.[String(f)] ?? String(f);
+  return ` enableFlag=${label}`;
+}
+
 function describe(p: Property, full: boolean): string {
   if (!p.available) return `${p.name}: not available`;
   const value = p.getEnabled === false ? "not readable" : show(p.name, p.current, p);
-  let line = `${p.name}: ${value} [${p.setEnabled ? "settable" : "not settable"}]`;
+  const outline = propertyOutline(p.name);
+  let line = `${p.name}${outline ? ` (${outline})` : ""}: ${value} [${p.setEnabled ? "settable" : "not settable"}${enableFlag(p)}]`;
   if (p.kind === "range") {
     const [min, max, step] = p.values ?? [];
     if (min !== undefined) line += ` range ${show(p.name, min, p)} to ${show(p.name, max, p)} step ${step ?? 1}`;
@@ -64,7 +76,8 @@ export async function listSettings(camera: Camera, filter?: string): Promise<str
 
 export async function getSetting(camera: Camera, name: string): Promise<string> {
   const p = await camera.getProperty(name);
-  return describe(p, true);
+  const doc = propertyDoc(name);
+  return describe(p, true) + (doc ? `\nSDK reference: ${doc}` : "");
 }
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9./-]/g, "");

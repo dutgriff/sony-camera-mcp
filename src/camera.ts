@@ -1,3 +1,5 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
 // Camera-level operations on top of the bridge: decoding Sony's raw property values into
 // readable form, encoding requests back, and explaining why a setting can't be changed.
 import type { BridgeClient } from "./bridge.js";
@@ -125,10 +127,23 @@ export function formatWhiteBalance(v: number): string {
 export class Camera {
   constructor(private readonly bridge: BridgeClient) {}
 
+  /** SDK control mode for the connection: "remote" (CrSdkControlMode_Remote) or "remote_transfer" (CrSdkControlMode_RemoteTransfer). */
+  mode: "remote" | "remote_transfer" = "remote";
+
   async ensureConnected(): Promise<{ model: string; id: string }> {
     const status = await this.bridge.call<{ connected: boolean; model: string; id: string }>("status");
     if (status.connected) return status;
-    return this.bridge.call("connect", {}, 30000);
+    const r = await this.bridge.call<{ model: string; id: string }>("connect", { mode: this.mode }, 30000);
+    // SDK-side post-view setup (SetSaveInfo to ~/Downloads, RAM transfer, and EnablePostView in remote_transfer mode).
+    await this.bridge.call("post_view_setup", { dir: join(homedir(), "Downloads") });
+    return r;
+  }
+
+  /** Reconnects with the given SDK control mode. */
+  async setMode(mode: "remote" | "remote_transfer"): Promise<{ model: string; id: string }> {
+    this.mode = mode;
+    await this.bridge.call("disconnect");
+    return this.ensureConnected();
   }
 
   async getProperties(names: readonly string[]): Promise<Record<string, Property>> {

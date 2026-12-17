@@ -17,6 +17,15 @@ The server is a thin read/set layer: it returns camera state and errors as repor
 | `set_setting` | Set one property by SDK name to a label or raw value from the allowed list; read back as before → after. Kelvin: set `WhiteBalance` to color temperature, then `Colortemp`. |
 | `get_live_view_frame` | One live view JPEG, so the assistant can look at the scene. |
 | `start_recording` / `stop_recording` | Start or stop movie recording; reports the camera's recording state. |
+| `control_<Name>` (41 tools) | One per SDK control code the A7 IV supports (e.g. `control_Release`, `control_S1Button`, `control_NearFar`, `control_AFAreaPosition`, `control_SelectedMediaFormat`, `control_PowerOff`). Sends `ExecuteControlCodeValue` (or `...String`) with a label such as `Down`/`Up` or a raw number, checked against the list or range the camera reports. The description is Sony's reference text. Codes that erase, reset or power off are marked destructive. |
+| `set_connection_mode` | Reconnects in `remote` or `remote_transfer` SDK mode. Card file tools need `remote_transfer`; on the A7 IV live view is not available in that mode. |
+| `list_card_contents` | Contents on card slot 1 or 2 (contentId, time, files with fileId, path, format, size), paged with `offset`/`limit`. |
+| `get_card_preview` | Camera-made thumbnail or screennail JPEG of a file on the card (the camera does not provide screennails for movies). |
+| `download_card_file` | Copies one file from the card to `~/Downloads`. |
+| `delete_card_content` | Deletes one content item from the card. Cannot be undone. |
+| `get_post_view_image` | The post-view JPEG of the last still the SDK reported (needs `StillImageStoreDestination` to include the host PC). |
+
+`list_settings` and `get_setting` include Sony's one-line description and the SDK enable flag (`True`, `False`, `DisplayOnly`, `SetOnly`, `NotSupported`) for each property; `get_setting` also includes Sony's full reference text (data type, value encoding, units). Recording uses `start_recording`/`stop_recording`, so there is no `control_MovieRecButton`.
 
 ## Requirements
 
@@ -67,7 +76,7 @@ Note on shutter speed: in movie mode the A7 IV lists 1/48 and 1/96 even when the
 
 ## How it works
 
-Setting names in the readout come from a table built at build time from the SDK header (`scripts/gen-enums.mjs` → `native/build/sdk-enums.json`, not committed because it is derived from Sony's files). The bridge also has a `get_all` method that returns every property the camera reports.
+Setting names in the readout come from a table built at build time from the SDK headers (`scripts/gen-enums.mjs` → `native/build/sdk-enums.json`). Sony's reference text for each property and control code is extracted from the SDK's API reference zip (`scripts/gen-docs.mjs` → `native/build/sdk-docs.json`). Neither is committed, because both are derived from Sony's files. The bridge also has a `get_all` method that returns every property the camera reports.
 
 ```
 MCP client ⇄ (stdio, MCP) ⇄ dist/index.js (TypeScript)
@@ -80,5 +89,8 @@ The bridge stays connected to the camera for the life of the server. It handles 
 - `get` (properties by Sony name)
 - `set` (checks the value is settable and allowed, waits for the camera's change notification, then reads the value back)
 - `live_view`, `movie_record`
+- `control_codes`, `control_code` (GetSupportedControlCodes, ExecuteControlCodeValue/String)
+- `contents`, `preview`, `download`, `delete` (remote transfer APIs, waiting for OnNotifyRemoteTransferResult)
+- `post_view_setup`, `post_view` (SetSaveInfo, SetDeviceSetting for RAM post view, PullPostViewImage)
 
 It writes only JSON to stdout. SDK output and logs go to stderr.

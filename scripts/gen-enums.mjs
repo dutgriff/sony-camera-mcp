@@ -7,11 +7,14 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const header = readFileSync(join(root, "native/vendor/crsdk/include/CrDeviceProperty.h"), "utf8");
+const header = ["CrDeviceProperty.h", "CrControlCode.h", "CrCommandData.h"]
+  .map((f) => readFileSync(join(root, "native/vendor/crsdk/include", f), "utf8"))
+  .join("\n");
 const out = join(root, "native/build/sdk-enums.json");
 
 const text = header.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
 const enums = {};
+const entryIndex = {}; // entry identifier -> [enum name, value], e.g. CrLockIndicator_Locked -> ["CrLockIndicator", 2]
 for (const m of text.matchAll(/enum\s+(\w+)\s*(?::\s*\w+)?\s*\{([\s\S]*?)\}/g)) {
   const [, name, body] = m;
   const entries = [];
@@ -32,6 +35,7 @@ for (const m of text.matchAll(/enum\s+(\w+)\s*(?::\s*\w+)?\s*\{([\s\S]*?)\}/g)) 
       }
     }
     known[id] = value;
+    entryIndex[id] = [name, value];
     entries.push([id, value >>> 0 === value ? value : value]);
     next = value + 1;
   }
@@ -50,5 +54,6 @@ for (const m of text.matchAll(/enum\s+(\w+)\s*(?::\s*\w+)?\s*\{([\s\S]*?)\}/g)) 
   enums[name] = values;
 }
 mkdirSync(dirname(out), { recursive: true });
+enums.__entries = entryIndex;
 writeFileSync(out, JSON.stringify(enums));
 console.log(`sdk-enums.json: ${Object.keys(enums).length} enums`);

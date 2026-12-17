@@ -10,6 +10,8 @@ import { GROUPS, GROUP_IDS } from "./catalog.js";
 import { settingsReport } from "./report.js";
 import { halfPress } from "./focus.js";
 import { getSetting, listSettings, setSetting } from "./settings.js";
+import { CONTROL_CODES, DESTRUCTIVE, controlDescription, runControlCode } from "./controls.js";
+import { DOWNLOAD_DIR, deleteContent, downloadFile, listContents, preview } from "./files.js";
 
 const bridge = new BridgeClient();
 const camera = new Camera(bridge);
@@ -92,6 +94,143 @@ server.registerTool(
   },
   ({ name, value }) => run(async () => text(await setSetting(camera, name, value))),
 );
+
+server.registerTool(
+  "set_connection_mode",
+  {
+    title: "Set the SDK connection mode",
+    description:
+      "Disconnects and reconnects with an SDK control mode. remote = CrSdkControlMode_Remote (live view available). " +
+      "remote_transfer = CrSdkControlMode_RemoteTransfer (remote control plus card file access: list_card_contents, " +
+      "get_card_preview, download_card_file, delete_card_content; on the A7 IV live view reads LiveViewStatus Disable in " +
+      "this mode). The current mode is the SdkControlMode property.",
+    inputSchema: { mode: z.enum(["remote", "remote_transfer"]) },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  ({ mode }) =>
+    run(async () => {
+      const r = await camera.setMode(mode);
+      return text(`Connected to ${r.model} in ${mode} mode.`);
+    }),
+);
+
+const slotSchema = z.union([z.literal(1), z.literal(2)]).default(1).describe("Card slot");
+
+server.registerTool(
+  "list_card_contents",
+  {
+    title: "List card contents",
+    description:
+      "Lists the contents on a card slot (GetRemoteTransferContentsInfoList, type All): contentId, creation time, " +
+      "protection, and each file's fileId, path on the card, format and size. Needs connection mode remote_transfer.",
+    inputSchema: {
+      slot: slotSchema,
+      offset: z.number().int().min(0).default(0),
+      limit: z.number().int().min(1).max(1000).default(100),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  ({ slot, offset, limit }) => run(async () => text(await listContents(camera, bridge, slot, offset, limit))),
+);
+
+server.registerTool(
+  "get_card_preview",
+  {
+    title: "Get a thumbnail or screennail from the card",
+    description:
+      "Returns the camera-generated JPEG preview of a file on the card (GetRemoteTransferContentsCompressedData): " +
+      "thumbnail (small) or screennail (larger). Needs connection mode remote_transfer.",
+    inputSchema: {
+      slot: slotSchema,
+      content_id: z.number().int(),
+      file_id: z.number().int(),
+      type: z.enum(["thumbnail", "screennail"]).default("screennail"),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  ({ slot, content_id, file_id, type }) =>
+    run(async () => {
+      const img = await preview(camera, bridge, slot, content_id, file_id, type);
+      return {
+        content: [
+          { type: "image", data: img.data, mimeType: img.mimeType },
+          { type: "text", text: `${type} of contentId ${content_id} fileId ${file_id} (${img.bytes} bytes JPEG).` },
+        ],
+      };
+    }),
+);
+
+server.registerTool(
+  "download_card_file",
+  {
+    title: "Download a file from the card",
+    description:
+      `Copies one file from the card to ${DOWNLOAD_DIR} (GetRemoteTransferContentsDataFile). The file stays on the card. ` +
+      "Needs connection mode remote_transfer.",
+    inputSchema: { slot: slotSchema, content_id: z.number().int(), file_id: z.number().int() },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  ({ slot, content_id, file_id }) => run(async () => text(await downloadFile(camera, bridge, slot, content_id, file_id))),
+);
+
+server.registerTool(
+  "delete_card_content",
+  {
+    title: "Delete content from the card",
+    description:
+      "Deletes one content item (all its files) from the card (DeleteRemoteTransferContentsFile). This cannot be undone. " +
+      "Needs connection mode remote_transfer.",
+    inputSchema: { slot: slotSchema, content_id: z.number().int() },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+  },
+  ({ slot, content_id }) => run(async () => text(await deleteContent(camera, bridge, slot, content_id))),
+);
+
+server.registerTool(
+  "get_post_view_image",
+  {
+    title: "Get the post-view image of the last shot",
+    description:
+      "Returns the post-view JPEG of the most recent still the SDK reported on this connection (OnNotifyPostViewImage + " +
+      "PullPostViewImage), with the camera's file name. Per the SDK, the camera sends a post view only when " +
+      "StillImageStoreDestination is HostPC or HostPCAndMemoryCard; in remote_transfer mode the SDK's EnablePostView " +
+      "setting is turned on at connect. wait_ms waits for one if none has been reported yet.",
+    inputSchema: { wait_ms: z.number().int().min(0).max(30000).default(0) },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  ({ wait_ms }) =>
+    run(async () => {
+      await camera.ensureConnected();
+      const img = await bridge.call<{ data: string; mimeType: string; bytes: number; file: string }>(
+        "post_view",
+        { waitMs: wait_ms },
+        wait_ms + 30000,
+      );
+      return {
+        content: [
+          { type: "image", data: img.data, mimeType: img.mimeType },
+          { type: "text", text: `Post view ${img.file} (${img.bytes} bytes JPEG).` },
+        ],
+      };
+    }),
+);
+
+for (const name of CONTROL_CODES) {
+  server.registerTool(
+    `control_${name}`,
+    {
+      title: `Control code ${name}`,
+      description: controlDescription(name),
+      inputSchema: {
+        value: z
+          .union([z.string(), z.number()])
+          .describe("Value as the SDK reference describes it: an entry label (e.g. Down, Up) or a raw number; text for string codes"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: DESTRUCTIVE.has(name), idempotentHint: false, openWorldHint: false },
+    },
+    ({ value }) => run(async () => text(await runControlCode(camera, bridge, name, value))),
+  );
+}
 
 server.registerTool(
   "half_press",
