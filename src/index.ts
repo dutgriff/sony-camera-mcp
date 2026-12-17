@@ -156,8 +156,8 @@ server.registerTool(
   {
     title: "Half-press the shutter button",
     description:
-      "Presses the shutter button halfway (S1), waits hold_ms, reads the focus state (FocusIndication), then releases. " +
-      "Takes no picture.",
+      "Sets S1 (shutter half-press) to locked, waits hold_ms, reads FocusIndication, sets S1 to unlocked. Returns the " +
+      "camera's raw values with the SDK name for each. Takes no picture.",
     inputSchema: { hold_ms: z.number().int().min(0).max(5000).default(1000).describe("How long to hold, in ms") },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },

@@ -69,20 +69,19 @@ export async function setFocus(camera: Camera, args: Partial<Record<FocusKey, st
   return out.join("\n");
 }
 
-/** Half-press (S1 locked), read the focus state, release (S1 unlocked). */
+/** Half-press (S1 locked), read FocusIndication, release (S1 unlocked). Returns the camera's values. */
 export async function halfPress(camera: Camera, holdMs: number): Promise<string> {
   const LOCKED = 2;
   const UNLOCKED = 1;
-  const s1 = (r: SetResult) => decodeValue("enum:CrLockIndicator", r.after.current, r.after);
+  const raw = (decode: string, p: Property) => `${p.current} (${decodeValue(decode, p.current, p)})`;
   const press = await camera.setProperty("S1", LOCKED);
-  let state = "";
+  let focus = "not read";
   try {
     await new Promise((r) => setTimeout(r, holdMs));
-    const p = await camera.getProperty("FocusIndication");
-    state = decodeValue("enum:CrFocusIndicator", p.current, p);
+    focus = raw("enum:CrFocusIndicator", await camera.getProperty("FocusIndication"));
   } finally {
     const release = await camera.setProperty("S1", UNLOCKED);
-    state = `S1 after press: ${s1(press)}. Focus state after ${holdMs} ms: ${state || "not read"}. S1 after release: ${s1(release)}.`;
+    focus = `S1 after press: ${raw("enum:CrLockIndicator", press.after)}\nFocusIndication after ${holdMs} ms: ${focus}\nS1 after release: ${raw("enum:CrLockIndicator", release.after)}`;
   }
-  return state;
+  return focus;
 }
