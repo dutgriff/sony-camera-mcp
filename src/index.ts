@@ -52,9 +52,7 @@ server.registerTool(
     description:
       "Reads the camera's settings in plain words, grouped by area: " +
       GROUPS.map((g) => `${g.id} (${g.title.toLowerCase()})`).join(", ") +
-      ". Each value is marked [settable] with its options when it can be changed from the computer. Read-only. " +
-      "Use it to answer 'what is my camera set to?', to troubleshoot a strange image (look for a setting that is off, " +
-      "e.g. a picture profile, a crop mode, a white balance shift or a slow shutter), or before planning a shoot. " +
+      ". Each value is marked [settable] with its options when the camera reports it can be changed. Read-only. " +
       "Pass groups to read only some areas; omit it for everything (about 120 lines).",
     inputSchema: {
       groups: z.array(z.enum(GROUP_IDS)).optional().describe("Areas to include; default all"),

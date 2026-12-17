@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url";
 import { GROUPS, type CatalogEntry } from "./catalog.js";
 import {
   EXPOSURE_MODES,
-  flickerHint,
   formatAperture,
   formatEv,
   formatIso,
@@ -116,10 +115,6 @@ export async function settingsReport(camera: Camera, groupIds?: string[]): Promi
   const out: string[] = [
     "Values marked [settable] can be changed from the computer right now; the rest follow the camera's own controls or other settings.",
   ];
-  const ss = props.ShutterSpeed?.current;
-  const mode = props.ExposureProgramMode?.current;
-  const flicker = flickerHint(typeof ss === "number" ? ss : undefined, typeof mode === "number" ? mode : undefined);
-  if (flicker) out.push(`Warning: ${flicker}`);
   for (const g of groups) {
     const lines: string[] = [];
     const missing: string[] = [];

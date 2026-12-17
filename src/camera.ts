@@ -48,27 +48,6 @@ export const EXPOSURE_MODES: Record<number, string> = {
   0x805e: "S&Q Flexible Exposure",
 };
 
-/**
- * A warning when a manually chosen shutter speed is likely to show flicker (slow rolling dark
- * bands) under mains-powered lights. An exposure that lasts a whole number of light pulses
- * (1/120 s at 60 Hz, 1/100 s at 50 Hz) averages the flicker out.
- */
-export function flickerHint(shutterRaw: number | undefined, mode: number | undefined): string | undefined {
-  const letter = exposureLetter(mode);
-  if (shutterRaw === undefined || (letter !== "M" && letter !== "S")) return undefined;
-  const num = shutterRaw >>> 16;
-  const den = shutterRaw & 0xffff;
-  if (!num || !den) return undefined;
-  const t = num / den;
-  if (t >= 1 / 10) return undefined; // long enough that flicker averages out
-  const whole = (x: number) => Math.abs(x - Math.round(x)) < 0.02 && Math.round(x) >= 1;
-  if (whole(t * 120) || whole(t * 100)) return undefined;
-  return (
-    `${formatShutter(shutterRaw)} may show slow rolling dark bands under mains lighting (flicker). ` +
-    "Flicker-safe speeds: 1/60, 1/30 or 1/120 with 60 Hz power (e.g. the US); 1/50, 1/25 or 1/100 with 50 Hz power."
-  );
-}
-
 /** Exposure letter (P/A/S/M/Auto) for a raw ExposureProgramMode value. */
 function exposureLetter(mode: number | undefined): "P" | "A" | "S" | "M" | "AUTO" | "OTHER" {
   if (mode === undefined) return "OTHER";
@@ -353,8 +332,6 @@ export class Camera {
     const ss = num("ShutterSpeed");
     data.shutterSpeed = ss !== undefined ? formatShutter(ss) : undefined;
     lines.push(`Shutter speed: ${data.shutterSpeed ?? "unknown"}${await settable("ShutterSpeed")}`);
-    const flicker = flickerHint(ss, num("ExposureProgramMode"));
-    if (flicker) lines.push(`  Note: ${flicker}`);
     const ev = num("ExposureBiasCompensation");
     data.exposureCompensation = ev !== undefined ? formatEv(ev) : undefined;
     lines.push(`Exposure compensation: ${data.exposureCompensation ?? "unknown"}${await settable("ExposureBiasCompensation")}`);
