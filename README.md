@@ -12,12 +12,12 @@ The server is a thin read/set layer: it returns camera state and errors as repor
 |---|---|
 | `camera_status` | Mode dial, recording state, battery, card time left, and white balance, ISO, aperture, shutter speed and exposure compensation. Each setting is marked settable or not, as the camera reports it. |
 | `camera_report` | Full settings readout in plain words, grouped by area (exposure, colour, focus, drive, movie, lens, status), with options for each settable value. Pass `groups` to read only some areas. Read-only. |
-| `set_focus` | Set focus mode, focus area, subject recognition, recognition target, eye, AF tracking sensitivity (stills), movie AF transition speed (1–7) and movie AF subject shift sensitivity (1–5). Takes the labels `camera_report` shows; values must be in the camera's allowed list. Read back. |
 | `half_press` | Half-presses the shutter button (S1) for `hold_ms`, reads the focus state, releases. Takes no picture. |
+| `list_settings` | Every property the camera reports, by SDK name (e.g. `IsoSensitivity`, `FocusMode`): value as label (raw), settable or not, allowed values or range. Optional `filter` (substring of the name). This is how to find names. |
+| `get_setting` | One property by SDK name, with all allowed values. |
+| `set_setting` | Set one property by SDK name to a label or raw value from the allowed list; read back as before → after. Kelvin: set `WhiteBalance` to color temperature, then `Colortemp`. |
 | `get_setting_options` | The values the camera accepts right now for one setting. |
-| `set_white_balance` | Set a Kelvin value (2500–9900 K) or a preset (`auto`, `daylight`, `tungsten`, …). Read back to confirm. |
 | `set_awb_lock` | Lock or unlock the white balance that auto white balance has chosen. |
-| `set_exposure` | Set ISO, aperture, shutter speed and/or exposure compensation, as far as the mode dial allows. |
 | `get_live_view_frame` | One live view JPEG, so the assistant can look at the scene. |
 | `start_recording` / `stop_recording` | Start or stop movie recording; reports the camera's recording state. |
 
@@ -66,7 +66,7 @@ Sony cameras only accept remote changes that the physical mode dial allows:
 | S | ✓ | – | ✓ | ✓ |
 | M | ✓ | ✓ | ✓ | ✓ |
 
-Note on shutter speed: in movie mode the A7 IV lists 1/48 and 1/96 even when the frame rate doesn't use them, and it applies a change as a number of notches counted in that list. A direct jump can therefore overshoot. `set_exposure` corrects this by stepping one notch at a time until it reaches the requested value. If the value is not reached, it reports what the camera ended up at.
+Note on shutter speed: in movie mode the A7 IV lists 1/48 and 1/96 even when the frame rate doesn't use them, and it applies a change as a number of notches counted in that list. A direct jump can therefore overshoot. `set_setting` corrects this for `ShutterSpeed` by stepping one notch at a time until it reaches the requested value. If the value is not reached, it reports what the camera ended up at.
 
 ## How it works
 

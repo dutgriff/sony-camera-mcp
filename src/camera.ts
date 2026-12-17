@@ -1,6 +1,6 @@
 // Camera-level operations on top of the bridge: decoding Sony's raw property values into
 // readable form, encoding requests back, and explaining why a setting can't be changed.
-import { BridgeClient, BridgeError } from "./bridge.js";
+import type { BridgeClient } from "./bridge.js";
 
 export type Property = {
   name: string;
@@ -109,11 +109,6 @@ export function formatShutter(v: number): string {
   return `${Number.isInteger(seconds) ? seconds : seconds.toFixed(1)}"`;
 }
 
-function shutterSeconds(v: number): number {
-  const den = v & 0xffff;
-  return den ? (v >>> 16) / den : NaN;
-}
-
 export function formatEv(v: number): string {
   const ev = v / 1000;
   return `${ev > 0 ? "+" : ""}${ev.toFixed(1)} EV`;
@@ -191,6 +186,11 @@ export class Camera {
     return Object.fromEntries(r.properties.map((p) => [p.name, p]));
   }
 
+  async getAll(): Promise<Property[]> {
+    await this.ensureConnected();
+    return (await this.bridge.call<{ properties: Property[] }>("get_all")).properties;
+  }
+
   async getProperty(name: string): Promise<Property> {
     return (await this.getProperties([name]))[name];
   }
@@ -198,7 +198,8 @@ export class Camera {
   async setProperty(name: string, value: number): Promise<SetResult> {
     await this.ensureConnected();
     const first = await this.bridge.call<SetResult>("set", { name, value });
-    if (first.confirmed || first.after.kind !== "list") return first;
+    // ShutterSpeed only: the camera applies it as notches counted in its own list, so a direct set can overshoot.
+    if (first.confirmed || name !== "ShutterSpeed" || first.after.kind !== "list") return first;
     return await this.correctByStepping(name, value, first);
   }
 
@@ -337,81 +338,9 @@ export class Camera {
 
   // ---- setters ------------------------------------------------------------
 
-  async setWhiteBalance(args: { preset?: string; kelvin?: number }): Promise<string> {
-    const out: string[] = [];
-    if (args.kelvin !== undefined) {
-      const k = Math.round(args.kelvin / 100) * 100;
-      const wb = await this.setProperty("WhiteBalance", WHITE_BALANCE_PRESETS.color_temperature);
-      out.push(describeSet("White balance", wb, formatWhiteBalance));
-      const ct = await this.setProperty("Colortemp", k);
-      out.push(describeSet("Color temperature", ct, (v) => `${v} K`));
-      if (k !== args.kelvin) out.push(`(Rounded ${args.kelvin} K to ${k} K.)`);
-    } else if (args.preset) {
-      const code = WHITE_BALANCE_PRESETS[args.preset];
-      if (code === undefined) throw new BridgeError("INVALID_VALUE", `Unknown white balance preset "${args.preset}".`);
-      const r = await this.setProperty("WhiteBalance", code);
-      out.push(describeSet("White balance", r, formatWhiteBalance));
-    } else {
-      throw new BridgeError("BAD_REQUEST", "Give either a preset or a kelvin value.");
-    }
-    return out.join("\n");
-  }
-
   async setAwbLock(locked: boolean): Promise<string> {
     const r = await this.setProperty("AWBL", locked ? 2 : 1);
     return describeSet("Auto white balance lock", r, (v) => (v === 2 ? "locked" : v === 1 ? "unlocked" : String(v)));
-  }
-
-  async setExposure(args: {
-    iso?: string | number;
-    aperture?: number;
-    shutter_speed?: string;
-    exposure_compensation?: number;
-  }): Promise<string> {
-    const out: string[] = [];
-    const tryStep = async (label: string, fn: () => Promise<string>) => {
-      try {
-        out.push(await fn());
-      } catch (e) {
-        out.push(`${label}: NOT CHANGED. ${e instanceof Error ? e.message : String(e)}`);
-      }
-    };
-    if (args.iso !== undefined) {
-      await tryStep("ISO", async () => {
-        const prop = await this.getProperty("IsoSensitivity");
-        const target = pickIso(args.iso!, prop.setValues ?? prop.values ?? []);
-        return describeSet("ISO", await this.setProperty("IsoSensitivity", target), formatIso);
-      });
-    }
-    if (args.aperture !== undefined) {
-      await tryStep("Aperture", async () => {
-        const prop = await this.getProperty("FNumber");
-        const allowed = prop.setValues ?? prop.values ?? [];
-        const wanted = Math.round(args.aperture! * 100);
-        const target = pickExact(wanted, allowed, 5, `f/${args.aperture}`, formatAperture);
-        return describeSet("Aperture", await this.setProperty("FNumber", target), formatAperture);
-      });
-    }
-    if (args.shutter_speed !== undefined) {
-      await tryStep("Shutter speed", async () => {
-        const prop = await this.getProperty("ShutterSpeed");
-        const allowed = prop.setValues ?? prop.values ?? [];
-        const target = pickShutter(args.shutter_speed!, allowed);
-        return describeSet("Shutter speed", await this.setProperty("ShutterSpeed", target), formatShutter);
-      });
-    }
-    if (args.exposure_compensation !== undefined) {
-      await tryStep("Exposure compensation", async () => {
-        const prop = await this.getProperty("ExposureBiasCompensation");
-        const allowed = prop.setValues ?? prop.values ?? [];
-        const wanted = Math.round(args.exposure_compensation! * 1000);
-        // -0.7 and -0.3 are how the camera writes -2/3 and -1/3 EV, so match within 50 units.
-        const target = pickExact(wanted, allowed, 50, `${args.exposure_compensation} EV`, formatEv);
-        return describeSet("Exposure compensation", await this.setProperty("ExposureBiasCompensation", target), formatEv);
-      });
-    }
-    if (!out.length) throw new BridgeError("BAD_REQUEST", "Nothing to change: pass iso, aperture, shutter_speed or exposure_compensation.");
-    return out.join("\n");
   }
 
   // ---- live view and recording -------------------------------------------
@@ -444,42 +373,5 @@ function describeSet(label: string, r: SetResult, fmt: (v: number) => string): s
   return `${label}: requested value not reached. Before: ${before}. Camera now reports: ${after}.`;
 }
 
-/** The allowed value equal to `wanted` (within `tolerance` raw units), or an error listing the allowed values. */
-function pickExact(wanted: number, allowed: number[], tolerance: number, input: string, fmt: (v: number) => string): number {
-  if (!allowed.length) return wanted;
-  const hit = allowed.find((v) => Math.abs(v - wanted) <= tolerance);
-  if (hit !== undefined) return hit;
-  throw new BridgeError("INVALID_VALUE", `${input} is not in the camera's allowed values: ${allowed.map(fmt).join(", ")}.`);
-}
 
-function pickIso(input: string | number, allowed: number[]): number {
-  if (typeof input === "string" && input.trim().toUpperCase() === "AUTO") return 0xffffff;
-  const wanted = typeof input === "number" ? input : Number(String(input).replace(/[^0-9.]/g, ""));
-  if (!Number.isFinite(wanted) || wanted <= 0) throw new BridgeError("INVALID_VALUE", `"${input}" is not an ISO value.`);
-  // Prefer a normal (non-extended, no multi-frame NR) entry with that exact number.
-  const exact = allowed.filter((v) => (v & 0xffffff) === wanted).sort((a, b) => a - b);
-  if (exact.length) return exact[0];
-  if (!allowed.length) return wanted;
-  throw new BridgeError("INVALID_VALUE", `ISO ${wanted} is not in the camera's allowed values: ${allowed.map(formatIso).join(", ")}.`);
-}
 
-function pickShutter(input: string, allowed: number[]): number {
-  const s = input.trim().replace(/s$|sec$|"$/i, "");
-  let seconds: number;
-  if (s.includes("/")) {
-    const [a, b] = s.split("/").map(Number);
-    seconds = a / b;
-  } else {
-    seconds = Number(s);
-  }
-  if (!Number.isFinite(seconds) || seconds <= 0) throw new BridgeError("INVALID_VALUE", `"${input}" is not a shutter speed (use e.g. "1/50").`);
-  const candidates = allowed.filter((v) => v !== 0 && v >>> 0 !== 0xffffffff);
-  if (!candidates.length) throw new BridgeError("INVALID_VALUE", "The camera did not list any shutter speeds it accepts right now.");
-  const best = candidates.reduce((b, v) =>
-    Math.abs(Math.log(shutterSeconds(v) / seconds)) < Math.abs(Math.log(shutterSeconds(b) / seconds)) ? v : b,
-  );
-  if (Math.abs(Math.log(shutterSeconds(best) / seconds)) > 0.05) {
-    throw new BridgeError("INVALID_VALUE", `Shutter speed ${input} is not in the camera's allowed values: ${candidates.map(formatShutter).join(", ")}.`);
-  }
-  return best;
-}

@@ -47,6 +47,10 @@ function humanize(label: string): string {
 
 const NOT_APPLICABLE = new Set([0xffffffff, 0xffff, -1]);
 
+export function hasEnum(name: string): boolean {
+  return name in enums();
+}
+
 export function decodeValue(decode: string, v: number | string | undefined, p?: Property): string {
   if (v === undefined) return "--";
   if (typeof v === "string") return v || "--";

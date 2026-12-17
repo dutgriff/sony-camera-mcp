@@ -5,10 +5,11 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { BridgeClient, BridgeError } from "./bridge.js";
-import { Camera, WHITE_BALANCE_PRESETS, type SettingKey } from "./camera.js";
+import { Camera, type SettingKey } from "./camera.js";
 import { GROUPS, GROUP_IDS } from "./catalog.js";
 import { settingsReport } from "./report.js";
-import { halfPress, setFocus } from "./focus.js";
+import { halfPress } from "./focus.js";
+import { getSetting, listSettings, setSetting } from "./settings.js";
 
 const bridge = new BridgeClient();
 const camera = new Camera(bridge);
@@ -79,25 +80,6 @@ server.registerTool(
 );
 
 server.registerTool(
-  "set_white_balance",
-  {
-    title: "Set white balance",
-    description:
-      "Sets white balance to a Kelvin color temperature (2500 to 9900 K, rounded to 100 K; switches white balance to " +
-      "color temperature mode first) or to a preset. The result is read back from the camera.",
-    inputSchema: {
-      kelvin: z.number().int().min(2500).max(9900).optional().describe("Color temperature in Kelvin"),
-      preset: z
-        .enum(Object.keys(WHITE_BALANCE_PRESETS) as [string, ...string[]])
-        .optional()
-        .describe("White balance preset (ignored if kelvin is given)"),
-    },
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  },
-  ({ kelvin, preset }) => run(async () => text(await camera.setWhiteBalance({ kelvin, preset }))),
-);
-
-server.registerTool(
   "set_awb_lock",
   {
     title: "Lock or unlock auto white balance",
@@ -110,45 +92,49 @@ server.registerTool(
 );
 
 server.registerTool(
-  "set_exposure",
+  "list_settings",
   {
-    title: "Set exposure",
+    title: "List camera settings",
     description:
-      "Sets any of ISO, aperture, shutter speed and exposure compensation. Values must be in the camera's allowed list; " +
-      "camera errors are returned as reported. Each change is read back.",
-    inputSchema: {
-      iso: z.union([z.literal("AUTO"), z.number().int().positive()]).optional().describe('ISO number, or "AUTO"'),
-      aperture: z.number().positive().optional().describe("f-number, e.g. 2.8"),
-      shutter_speed: z.string().optional().describe('Shutter speed such as "1/50" or "1/100"'),
-      exposure_compensation: z.number().min(-5).max(5).optional().describe("Exposure compensation in EV, e.g. -0.7"),
-    },
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      "Lists every property the camera reports right now, by SDK name (e.g. IsoSensitivity, WhiteBalance, Colortemp, " +
+      "FocusMode). This is how to discover setting names for get_setting and set_setting. Each line: name, current " +
+      "value as label (raw), settable or not as the camera reports it, and allowed values or range. Pass filter (a " +
+      "case-insensitive substring of the name) to list fewer; with 10 or fewer matches every allowed value is listed.",
+    inputSchema: { filter: z.string().optional().describe("Substring of the SDK name, e.g. Focus") },
+    annotations: { readOnlyHint: true, openWorldHint: false },
   },
-  (args) => run(async () => text(await camera.setExposure(args))),
+  ({ filter }) => run(async () => text(await listSettings(camera, filter))),
 );
 
-const focusValue = z.union([z.string(), z.number()]);
+server.registerTool(
+  "get_setting",
+  {
+    title: "Get one camera setting",
+    description:
+      "Reads one property by SDK name: current value as label (raw), settable or not as the camera reports it, and all " +
+      "allowed values or the range.",
+    inputSchema: { name: z.string().describe("SDK property name, as list_settings shows it") },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  ({ name }) => run(async () => text(await getSetting(camera, name))),
+);
 
 server.registerTool(
-  "set_focus",
+  "set_setting",
   {
-    title: "Set focus settings",
+    title: "Set one camera setting",
     description:
-      "Sets one or more focus settings. List settings take the label camera_report shows (e.g. mode \"AF-C\" or \"MF\", " +
-      "area \"Wide\"); range settings take an integer. Values must be in the camera's allowed list. Each change is read back.",
+      "Sets one property by SDK name. value is a label or a raw number as list_settings / get_setting show them (range " +
+      "properties take an integer). The value must be in the camera's allowed values; otherwise the error lists them. " +
+      "The result is read back and reported as before → after. For a Kelvin white balance, set WhiteBalance to color " +
+      "temperature, then Colortemp.",
     inputSchema: {
-      mode: focusValue.optional().describe("Focus mode, e.g. AF-S, AF-C, DMF, MF"),
-      area: focusValue.optional().describe("Focus area, e.g. Wide, Zone, Center, Flexible Spot M"),
-      subject_recognition: focusValue.optional().describe("Subject recognition in AF: On or Off"),
-      recognition_target: focusValue.optional().describe("Person, Animal or Bird"),
-      eye: focusValue.optional().describe("Auto, Right Eye or Left Eye"),
-      tracking_sensitivity: focusValue.optional().describe("AF tracking sensitivity (stills mode)"),
-      af_transition_speed: focusValue.optional().describe("Movie AF transition speed, integer 1 to 7"),
-      af_subject_shift_sensitivity: focusValue.optional().describe("Movie AF subject shift sensitivity, integer 1 to 5"),
+      name: z.string().describe("SDK property name, as list_settings shows it"),
+      value: z.union([z.string(), z.number()]).describe("Label or raw value"),
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
-  (args) => run(async () => text(await setFocus(camera, args))),
+  ({ name, value }) => run(async () => text(await setSetting(camera, name, value))),
 );
 
 server.registerTool(
