@@ -4,6 +4,7 @@ import { BridgeError } from "./bridge.js";
 import type { Camera, Property, SetResult } from "./camera.js";
 import { GROUPS } from "./catalog.js";
 import { decodeValue, hasEnum } from "./report.js";
+import { DISABLED_NOTE, DISABLED_PROPERTIES } from "./disabled.js";
 import { enumFromDoc, getEnums, propertyDoc, propertyOutline } from "./sdkdocs.js";
 
 const CATALOG_DECODERS: Record<string, string> = Object.fromEntries(
@@ -54,7 +55,7 @@ function describe(p: Property, full: boolean): string {
   if (!p.available) return `${p.name}: not available`;
   const value = p.getEnabled === false ? "not readable" : show(p.name, p.current, p);
   const outline = propertyOutline(p.name);
-  let line = `${p.name}${outline ? ` (${outline})` : ""}: ${value} [${p.setEnabled ? "settable" : "not settable"}${enableFlag(p)}]`;
+  let line = `${p.name}${outline ? ` (${outline})` : ""}: ${value} [${p.name in DISABLED_PROPERTIES ? "disabled for safety" : p.setEnabled ? "settable" : "not settable"}${enableFlag(p)}]`;
   if (p.kind === "range") {
     const [min, max, step] = p.values ?? [];
     if (min !== undefined) line += ` range ${show(p.name, min, p)} to ${show(p.name, max, p)} step ${step ?? 1}`;
@@ -71,7 +72,7 @@ export async function listSettings(camera: Camera, filter?: string): Promise<str
   const f = filter?.toLowerCase();
   const props = all.filter((p) => !f || p.name.toLowerCase().includes(f)).sort((a, b) => a.name.localeCompare(b.name));
   const full = props.length <= 10;
-  return `${props.length} of ${all.length} properties\n` + props.map((p) => describe(p, full)).join("\n");
+  return `${props.length} of ${all.length} properties. Some camera actions and properties are disabled in this MCP for safety; see the server instructions or set_setting's description.\n` + props.map((p) => describe(p, full)).join("\n");
 }
 
 export async function getSetting(camera: Camera, name: string): Promise<string> {
@@ -106,6 +107,7 @@ function encode(name: string, p: Property, input: string | number): number {
 }
 
 export async function setSetting(camera: Camera, name: string, input: string | number): Promise<string> {
+  if (name in DISABLED_PROPERTIES) throw new BridgeError("DISABLED", `${name} (${DISABLED_PROPERTIES[name]}): ${DISABLED_NOTE}`);
   const p = await camera.getProperty(name);
   if (!p.available) throw new BridgeError("NOT_AVAILABLE", `${name}: not available.`);
   const r: SetResult = await camera.setProperty(name, encode(name, p, input));

@@ -17,15 +17,18 @@ The server is a thin read/set layer: it returns camera state and errors as repor
 | `set_setting` | Set one property by SDK name to a label or raw value from the allowed list; read back as before → after. Kelvin: set `WhiteBalance` to color temperature, then `Colortemp`. |
 | `get_live_view_frame` | One live view JPEG, so the assistant can look at the scene. |
 | `start_recording` / `stop_recording` | Start or stop movie recording; reports the camera's recording state. |
-| `control_<Name>` (41 tools) | One per SDK control code the A7 IV supports (e.g. `control_Release`, `control_S1Button`, `control_NearFar`, `control_AFAreaPosition`, `control_SelectedMediaFormat`, `control_PowerOff`). Sends `ExecuteControlCodeValue` (or `...String`) with a label such as `Down`/`Up` or a raw number, checked against the list or range the camera reports. The description is Sony's reference text. Codes that erase, reset or power off are marked destructive. |
+| `control_<Name>` (24 tools enabled) | One per SDK control code the A7 IV supports (e.g. `control_Release`, `control_S1Button`, `control_NearFar`, `control_AFAreaPosition`, `control_AWBLButton`). Sends `ExecuteControlCodeValue` (or `...String`) with a label such as `Down`/`Up` or a raw number, checked against the list or range the camera reports. The description is Sony's reference text. |
 | `set_connection_mode` | Reconnects in `remote` or `remote_transfer` SDK mode. Card file tools need `remote_transfer`; on the A7 IV live view is not available in that mode. |
 | `list_card_contents` | Contents on card slot 1 or 2 (contentId, time, files with fileId, path, format, size), paged with `offset`/`limit`. |
 | `get_card_preview` | Camera-made thumbnail or screennail JPEG of a file on the card (the camera does not provide screennails for movies). |
 | `download_card_file` | Copies one file from the card to `~/Downloads`. |
-| `delete_card_content` | Deletes one content item from the card. Cannot be undone. |
 | `get_post_view_image` | The post-view JPEG of the last still the SDK reported (needs `StillImageStoreDestination` to include the host PC). |
 
 `list_settings` and `get_setting` include Sony's one-line description and the SDK enable flag (`True`, `False`, `DisplayOnly`, `SetOnly`, `NotSupported`) for each property; `get_setting` also includes Sony's full reference text (data type, value encoding, units). Recording uses `start_recording`/`stop_recording`, so there is no `control_MovieRecButton`.
+
+## Disabled for safety
+
+Card delete and format, all resets, power off, pixel mapping, sensor cleaning, and the camera button/dial/menu-key presses that could reach them are disabled on purpose. The code is kept; `src/disabled.ts` lists each with its reason. Those tools are not registered, `set_setting` refuses the listed properties, and the server's instructions tell the model they are disabled for safety and must be done on the camera. Re-enable one by removing its entry and rebuilding.
 
 ## Requirements
 

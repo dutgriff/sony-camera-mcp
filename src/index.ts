@@ -16,7 +16,16 @@ import { DOWNLOAD_DIR, deleteContent, downloadFile, listContents, preview } from
 const bridge = new BridgeClient();
 const camera = new Camera(bridge);
 
-const server = new McpServer({ name: "sony-camera", version: "0.1.0" });
+import { DISABLED_TOOLS, disabledSummary } from "./disabled.js";
+
+const server = new McpServer(
+  { name: "sony-camera", version: "0.1.0" },
+  { instructions: `Controls a Sony camera through Sony's Camera Remote SDK. ${disabledSummary()}` },
+);
+
+// Tools in DISABLED_TOOLS are not registered (see src/disabled.ts).
+const registerTool: typeof server.registerTool = ((name: string, ...rest: unknown[]) =>
+  name in DISABLED_TOOLS ? undefined : (server.registerTool as (...a: unknown[]) => unknown)(name, ...rest)) as typeof server.registerTool;
 
 type ToolResult = { content: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }>; isError?: boolean };
 
@@ -32,7 +41,7 @@ async function run(fn: () => Promise<ToolResult>): Promise<ToolResult> {
   }
 }
 
-server.registerTool(
+registerTool(
   "camera_report",
   {
     title: "Full camera settings readout",
@@ -49,7 +58,7 @@ server.registerTool(
   ({ groups }) => run(async () => text(await settingsReport(camera, groups))),
 );
 
-server.registerTool(
+registerTool(
   "list_settings",
   {
     title: "List camera settings",
@@ -64,7 +73,7 @@ server.registerTool(
   ({ filter }) => run(async () => text(await listSettings(camera, filter))),
 );
 
-server.registerTool(
+registerTool(
   "get_setting",
   {
     title: "Get one camera setting",
@@ -77,11 +86,12 @@ server.registerTool(
   ({ name }) => run(async () => text(await getSetting(camera, name))),
 );
 
-server.registerTool(
+registerTool(
   "set_setting",
   {
     title: "Set one camera setting",
     description:
+      disabledSummary() + " " +
       "Sets one property by SDK name. value is a label or a raw number as list_settings / get_setting show them (range " +
       "properties take an integer). The value must be in the camera's allowed values; otherwise the error lists them. " +
       "The result is read back and reported as before → after. For a Kelvin white balance, set WhiteBalance to color " +
@@ -95,14 +105,14 @@ server.registerTool(
   ({ name, value }) => run(async () => text(await setSetting(camera, name, value))),
 );
 
-server.registerTool(
+registerTool(
   "set_connection_mode",
   {
     title: "Set the SDK connection mode",
     description:
       "Disconnects and reconnects with an SDK control mode. remote = CrSdkControlMode_Remote (live view available). " +
       "remote_transfer = CrSdkControlMode_RemoteTransfer (remote control plus card file access: list_card_contents, " +
-      "get_card_preview, download_card_file, delete_card_content; on the A7 IV live view reads LiveViewStatus Disable in " +
+      "get_card_preview, download_card_file; on the A7 IV live view reads LiveViewStatus Disable in " +
       "this mode). The current mode is the SdkControlMode property.",
     inputSchema: { mode: z.enum(["remote", "remote_transfer"]) },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -116,7 +126,7 @@ server.registerTool(
 
 const slotSchema = z.union([z.literal(1), z.literal(2)]).default(1).describe("Card slot");
 
-server.registerTool(
+registerTool(
   "list_card_contents",
   {
     title: "List card contents",
@@ -133,7 +143,7 @@ server.registerTool(
   ({ slot, offset, limit }) => run(async () => text(await listContents(camera, bridge, slot, offset, limit))),
 );
 
-server.registerTool(
+registerTool(
   "get_card_preview",
   {
     title: "Get a thumbnail or screennail from the card",
@@ -160,7 +170,7 @@ server.registerTool(
     }),
 );
 
-server.registerTool(
+registerTool(
   "download_card_file",
   {
     title: "Download a file from the card",
@@ -173,7 +183,7 @@ server.registerTool(
   ({ slot, content_id, file_id }) => run(async () => text(await downloadFile(camera, bridge, slot, content_id, file_id))),
 );
 
-server.registerTool(
+registerTool(
   "delete_card_content",
   {
     title: "Delete content from the card",
@@ -186,7 +196,7 @@ server.registerTool(
   ({ slot, content_id }) => run(async () => text(await deleteContent(camera, bridge, slot, content_id))),
 );
 
-server.registerTool(
+registerTool(
   "get_post_view_image",
   {
     title: "Get the post-view image of the last shot",
@@ -216,11 +226,11 @@ server.registerTool(
 );
 
 for (const name of CONTROL_CODES) {
-  server.registerTool(
+  registerTool(
     `control_${name}`,
     {
       title: `Control code ${name}`,
-      description: controlDescription(name),
+      description: controlDescription(name) + " Some control codes are disabled in this MCP for safety; see the server instructions.",
       inputSchema: {
         value: z
           .union([z.string(), z.number()])
@@ -232,7 +242,7 @@ for (const name of CONTROL_CODES) {
   );
 }
 
-server.registerTool(
+registerTool(
   "half_press",
   {
     title: "Half-press the shutter button",
@@ -245,7 +255,7 @@ server.registerTool(
   ({ hold_ms }) => run(async () => text(await halfPress(camera, hold_ms))),
 );
 
-server.registerTool(
+registerTool(
   "get_live_view_frame",
   {
     title: "Get a live view frame",
@@ -265,7 +275,7 @@ server.registerTool(
     }),
 );
 
-server.registerTool(
+registerTool(
   "start_recording",
   {
     title: "Start video recording",
@@ -276,7 +286,7 @@ server.registerTool(
   () => run(async () => text(await camera.movieRecord("start"))),
 );
 
-server.registerTool(
+registerTool(
   "stop_recording",
   {
     title: "Stop video recording",
