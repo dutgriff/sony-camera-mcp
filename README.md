@@ -10,14 +10,11 @@ The server is a thin read/set layer: it returns camera state and errors as repor
 
 | Tool | What it does |
 |---|---|
-| `camera_status` | Mode dial, recording state, battery, card time left, and white balance, ISO, aperture, shutter speed and exposure compensation. Each setting is marked settable or not, as the camera reports it. |
 | `camera_report` | Full settings readout in plain words, grouped by area (exposure, colour, focus, drive, movie, lens, status), with options for each settable value. Pass `groups` to read only some areas. Read-only. |
 | `half_press` | Half-presses the shutter button (S1) for `hold_ms`, reads the focus state, releases. Takes no picture. |
 | `list_settings` | Every property the camera reports, by SDK name (e.g. `IsoSensitivity`, `FocusMode`): value as label (raw), settable or not, allowed values or range. Optional `filter` (substring of the name). This is how to find names. |
 | `get_setting` | One property by SDK name, with all allowed values. |
 | `set_setting` | Set one property by SDK name to a label or raw value from the allowed list; read back as before → after. Kelvin: set `WhiteBalance` to color temperature, then `Colortemp`. |
-| `get_setting_options` | The values the camera accepts right now for one setting. |
-| `set_awb_lock` | Lock or unlock the white balance that auto white balance has chosen. |
 | `get_live_view_frame` | One live view JPEG, so the assistant can look at the scene. |
 | `start_recording` / `stop_recording` | Start or stop movie recording; reports the camera's recording state. |
 

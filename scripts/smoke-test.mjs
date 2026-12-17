@@ -2,7 +2,7 @@
 // End-to-end check through a real MCP client: starts the server over stdio, lists tools and
 // calls them against the connected camera.
 //
-//   npm run smoke                      read-only: status, options, one live view frame
+//   npm run smoke                      read-only: report, list/get settings, one live view frame
 //   npm run smoke -- --write           also changes ISO, white balance, AWB lock, exposure compensation,
 //                                      aperture, shutter speed, focus mode and Kelvin via set_setting,
 //                                      then puts every one back to its original raw value
@@ -42,13 +42,9 @@ async function call(name, params = {}, { expectError = false } = {}) {
 const tools = await client.listTools();
 console.log("Tools:", tools.tools.map((t) => t.name).join(", "));
 
-await call("camera_status");
 await call("camera_report");
 await call("list_settings", { filter: "Focus" });
 await call("get_setting", { name: "IsoSensitivity" });
-for (const s of ["white_balance", "color_temperature", "awb_lock", "iso", "aperture", "shutter_speed", "exposure_compensation"]) {
-  await call("get_setting_options", { setting: s });
-}
 const frame = await call("get_live_view_frame");
 const img = frame.content.find((c) => c.type === "image");
 if (img && framePath) {
@@ -88,20 +84,20 @@ if (write) {
     await call("set_setting", { name: "WhiteBalance", value: wb.current });
   }
   await call("set_setting", { name: "Colortemp", value: 4350 }, { expectError: true });
-  await call("camera_status");
+  await call("camera_report", { groups: ["exposure", "color", "focus"] });
 }
 
 if (record) {
   await call("start_recording");
   await new Promise((r) => setTimeout(r, 5000));
-  const during = await call("camera_status");
-  if (!/Recording: RECORDING/.test(during.content[0].text)) {
+  const during = await call("get_setting", { name: "RecordingState" });
+  if (!/\(1\)/.test(during.content[0].text)) {
     failures++;
     console.log("UNEXPECTED: status did not show RECORDING while recording.");
   }
   await call("stop_recording");
-  const after = await call("camera_status");
-  if (!/Recording: not recording/.test(after.content[0].text)) {
+  const after = await call("get_setting", { name: "RecordingState" });
+  if (!/\(0\)/.test(after.content[0].text)) {
     failures++;
     console.log("UNEXPECTED: status did not show 'not recording' after stopping.");
   }

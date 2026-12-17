@@ -5,7 +5,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { BridgeClient, BridgeError } from "./bridge.js";
-import { Camera, type SettingKey } from "./camera.js";
+import { Camera } from "./camera.js";
 import { GROUPS, GROUP_IDS } from "./catalog.js";
 import { settingsReport } from "./report.js";
 import { halfPress } from "./focus.js";
@@ -31,23 +31,6 @@ async function run(fn: () => Promise<ToolResult>): Promise<ToolResult> {
 }
 
 server.registerTool(
-  "camera_status",
-  {
-    title: "Camera status",
-    description:
-      "Connects to the Sony camera over USB if needed and reports its state: mode dial position, recording state, battery, " +
-      "card time left, and the current white balance, color temperature, ISO, aperture, shutter speed and exposure " +
-      "compensation, each marked settable or not as the camera reports it.",
-    annotations: { readOnlyHint: true, openWorldHint: false },
-  },
-  () =>
-    run(async () => {
-      const s = await camera.status();
-      return text(s.text);
-    }),
-);
-
-server.registerTool(
   "camera_report",
   {
     title: "Full camera settings readout",
@@ -62,33 +45,6 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
   ({ groups }) => run(async () => text(await settingsReport(camera, groups))),
-);
-
-const settingKeys = ["white_balance", "color_temperature", "awb_lock", "iso", "aperture", "shutter_speed", "exposure_compensation"] as const;
-
-server.registerTool(
-  "get_setting_options",
-  {
-    title: "Allowed values for a setting",
-    description:
-      "Lists the values the camera accepts for one setting right now (they depend on the mode dial and other settings), " +
-      "its current value, and whether it can be changed.",
-    inputSchema: { setting: z.enum(settingKeys).describe("Which setting to inspect") },
-    annotations: { readOnlyHint: true, openWorldHint: false },
-  },
-  ({ setting }) => run(async () => text((await camera.options(setting as SettingKey)).text)),
-);
-
-server.registerTool(
-  "set_awb_lock",
-  {
-    title: "Lock or unlock auto white balance",
-    description:
-      "Sets the auto white balance lock (AWBL): locked: true or false. The result is read back from the camera.",
-    inputSchema: { locked: z.boolean() },
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  },
-  ({ locked }) => run(async () => text(await camera.setAwbLock(locked))),
 );
 
 server.registerTool(

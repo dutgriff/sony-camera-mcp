@@ -119,57 +119,8 @@ export function formatWhiteBalance(v: number): string {
   return key ? key.replace(/_/g, " ") : `unknown (0x${v.toString(16)})`;
 }
 
-function formatPictureProfile(v: number): string {
-  if (v === 0) return "Off";
-  if (v >= 1 && v <= 11) return `PP${v}`;
-  if (v >= 0x41) return `LUT ${v - 0x40}`;
-  return `0x${v.toString(16)}`;
-}
-
-function formatDuration(seconds: number): string {
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  return h ? `${h} h ${m} min` : `${m} min`;
-}
-
 // ---------------------------------------------------------------------------
 // Camera
-
-const STATUS_PROPERTIES = [
-  "ExposureProgramMode",
-  "RecordingState",
-  "BatteryRemain",
-  "MediaSLOT1_RemainingTime",
-  "MediaSLOT2_RemainingTime",
-  "WhiteBalance",
-  "Colortemp",
-  "AWBL",
-  "IsoSensitivity",
-  "FNumber",
-  "ShutterSpeed",
-  "ExposureBiasCompensation",
-  "PictureProfile",
-  "LiveViewStatus",
-] as const;
-
-export type SettingKey =
-  | "white_balance"
-  | "color_temperature"
-  | "awb_lock"
-  | "iso"
-  | "aperture"
-  | "shutter_speed"
-  | "exposure_compensation";
-
-const SETTING_PROPERTY: Record<SettingKey, string> = {
-  white_balance: "WhiteBalance",
-  color_temperature: "Colortemp",
-  awb_lock: "AWBL",
-  iso: "IsoSensitivity",
-  aperture: "FNumber",
-  shutter_speed: "ShutterSpeed",
-  exposure_compensation: "ExposureBiasCompensation",
-};
 
 export class Camera {
   constructor(private readonly bridge: BridgeClient) {}
@@ -231,118 +182,6 @@ export class Camera {
     return { ...last, before: first.before, changed: true, confirmed: current === target };
   }
 
-  // ---- status -------------------------------------------------------------
-
-  async status(): Promise<{ text: string; data: Record<string, unknown> }> {
-    const info = await this.ensureConnected();
-    const p = await this.getProperties(STATUS_PROPERTIES);
-    const num = (n: string) => (typeof p[n]?.current === "number" ? (p[n].current as number) : undefined);
-    const lines: string[] = [];
-    const data: Record<string, unknown> = { model: info.model, id: info.id };
-
-    const settable = async (name: string) => {
-      const prop = p[name];
-      if (!prop?.available) return " [not available]";
-      return prop.setEnabled ? " [settable]" : " [not settable]";
-    };
-
-    lines.push(`Camera: ${info.model} (${info.id}), connected over USB`);
-    const mode = num("ExposureProgramMode");
-    data.mode = mode !== undefined ? (EXPOSURE_MODES[mode] ?? `0x${mode.toString(16)}`) : undefined;
-    lines.push(`Mode dial: ${data.mode ?? "unknown"}`);
-    const rec = num("RecordingState");
-    data.recording = rec !== undefined ? (RECORDING_STATES[rec] ?? rec) : undefined;
-    lines.push(`Recording: ${data.recording ?? "unknown"}`);
-    const battery = num("BatteryRemain");
-    data.batteryPercent = battery !== undefined && battery >= 0 && battery <= 100 ? battery : undefined;
-    lines.push(`Battery: ${data.batteryPercent !== undefined ? `${battery}%` : "unknown"}`);
-    for (const slot of [1, 2]) {
-      const t = num(`MediaSLOT${slot}_RemainingTime`);
-      if (t !== undefined && p[`MediaSLOT${slot}_RemainingTime`].available) {
-        data[`slot${slot}RemainingSeconds`] = t;
-        lines.push(`Card slot ${slot}: ${formatDuration(t)} of video recording time left`);
-      }
-    }
-
-    const wb = num("WhiteBalance");
-    data.whiteBalance = wb !== undefined ? formatWhiteBalance(wb) : undefined;
-    lines.push(`White balance: ${data.whiteBalance ?? "unknown"}${await settable("WhiteBalance")}`);
-    const kelvin = p.Colortemp?.getEnabled === false ? undefined : num("Colortemp");
-    data.colorTemperatureK = kelvin;
-    lines.push(`Color temperature: ${kelvin !== undefined ? `${kelvin} K` : "not readable"}${await settable("Colortemp")}`);
-    const awbl = num("AWBL");
-    data.awbLock = awbl === 2 ? "locked" : awbl === 1 ? "unlocked" : "unknown";
-    lines.push(`Auto white balance lock: ${data.awbLock}${await settable("AWBL")}`);
-    const iso = num("IsoSensitivity");
-    data.iso = iso !== undefined ? formatIso(iso) : undefined;
-    lines.push(`ISO: ${data.iso ?? "unknown"}${await settable("IsoSensitivity")}`);
-    const f = num("FNumber");
-    data.aperture = f !== undefined ? formatAperture(f) : undefined;
-    lines.push(`Aperture: ${data.aperture ?? "unknown"}${await settable("FNumber")}`);
-    const ss = num("ShutterSpeed");
-    data.shutterSpeed = ss !== undefined ? formatShutter(ss) : undefined;
-    lines.push(`Shutter speed: ${data.shutterSpeed ?? "unknown"}${await settable("ShutterSpeed")}`);
-    const ev = num("ExposureBiasCompensation");
-    data.exposureCompensation = ev !== undefined ? formatEv(ev) : undefined;
-    lines.push(`Exposure compensation: ${data.exposureCompensation ?? "unknown"}${await settable("ExposureBiasCompensation")}`);
-    const pp = num("PictureProfile");
-    if (pp !== undefined) {
-      data.pictureProfile = formatPictureProfile(pp);
-      lines.push(`Picture profile: ${data.pictureProfile}`);
-    }
-    const lv = num("LiveViewStatus");
-    data.liveView = lv === 2 ? "available" : lv === 1 ? "not available right now" : "not supported";
-    lines.push(`Live view: ${data.liveView}`);
-    return { text: lines.join("\n"), data };
-  }
-
-  // ---- options ------------------------------------------------------------
-
-  async options(setting: SettingKey): Promise<{ text: string; data: Record<string, unknown> }> {
-    const propName = SETTING_PROPERTY[setting];
-    const prop = await this.getProperty(propName);
-    if (!prop.available) return { text: `${setting} is not available on this camera right now.`, data: { available: false } };
-    const allowed = prop.setValues ?? prop.values ?? [];
-    const fmt = (v: number): string => {
-      switch (setting) {
-        case "white_balance": return formatWhiteBalance(v);
-        case "color_temperature": return `${v} K`;
-        case "awb_lock": return v === 2 ? "locked" : v === 1 ? "unlocked" : String(v);
-        case "iso": return formatIso(v);
-        case "aperture": return formatAperture(v);
-        case "shutter_speed": return formatShutter(v);
-        case "exposure_compensation": return formatEv(v);
-      }
-    };
-    const current =
-      prop.getEnabled === false
-        ? "not readable"
-        : typeof prop.current === "number"
-          ? fmt(prop.current)
-          : String(prop.current);
-    let optionsText: string;
-    let options: string[] | { min: number; max: number; step: number };
-    if (prop.kind === "range" && allowed.length >= 2) {
-      options = { min: allowed[0], max: allowed[1], step: allowed[2] ?? 1 };
-      optionsText = `${fmt(allowed[0])} to ${fmt(allowed[1])}${allowed[2] ? ` in steps of ${allowed[2]}` : ""}`;
-    } else {
-      options = allowed.map(fmt);
-      optionsText = options.length ? options.join(", ") : "(the camera did not list any values)";
-    }
-    const settableText = prop.setEnabled ? "Settable." : "Not settable.";
-    return {
-      text: `${setting}: currently ${current}. ${settableText}\nAllowed values: ${optionsText}`,
-      data: { setting, current, settable: !!prop.setEnabled, options },
-    };
-  }
-
-  // ---- setters ------------------------------------------------------------
-
-  async setAwbLock(locked: boolean): Promise<string> {
-    const r = await this.setProperty("AWBL", locked ? 2 : 1);
-    return describeSet("Auto white balance lock", r, (v) => (v === 2 ? "locked" : v === 1 ? "unlocked" : String(v)));
-  }
-
   // ---- live view and recording -------------------------------------------
 
   async liveViewFrame(): Promise<{ mimeType: string; data: string; bytes: number }> {
@@ -364,14 +203,4 @@ export class Camera {
 
 // ---------------------------------------------------------------------------
 // Helpers
-
-function describeSet(label: string, r: SetResult, fmt: (v: number) => string): string {
-  const before = fmt(r.before.current as number);
-  const after = fmt(r.after.current as number);
-  if (!r.changed) return `${label}: already ${after} (no change needed).`;
-  if (r.confirmed) return `${label}: ${before} → ${after} (confirmed by reading it back).`;
-  return `${label}: requested value not reached. Before: ${before}. Camera now reports: ${after}.`;
-}
-
-
 
