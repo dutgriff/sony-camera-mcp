@@ -8,6 +8,7 @@ import { BridgeClient, BridgeError } from "./bridge.js";
 import { Camera, WHITE_BALANCE_PRESETS, type SettingKey } from "./camera.js";
 import { GROUPS, GROUP_IDS } from "./catalog.js";
 import { settingsReport } from "./report.js";
+import { halfPress, setFocus } from "./focus.js";
 
 const bridge = new BridgeClient();
 const camera = new Camera(bridge);
@@ -124,6 +125,43 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   (args) => run(async () => text(await camera.setExposure(args))),
+);
+
+const focusValue = z.union([z.string(), z.number()]);
+
+server.registerTool(
+  "set_focus",
+  {
+    title: "Set focus settings",
+    description:
+      "Sets one or more focus settings. List settings take the label camera_report shows (e.g. mode \"AF-C\" or \"MF\", " +
+      "area \"Wide\"); range settings take an integer. Values must be in the camera's allowed list. Each change is read back.",
+    inputSchema: {
+      mode: focusValue.optional().describe("Focus mode, e.g. AF-S, AF-C, DMF, MF"),
+      area: focusValue.optional().describe("Focus area, e.g. Wide, Zone, Center, Flexible Spot M"),
+      subject_recognition: focusValue.optional().describe("Subject recognition in AF: On or Off"),
+      recognition_target: focusValue.optional().describe("Person, Animal or Bird"),
+      eye: focusValue.optional().describe("Auto, Right Eye or Left Eye"),
+      tracking_sensitivity: focusValue.optional().describe("AF tracking sensitivity (stills mode)"),
+      af_transition_speed: focusValue.optional().describe("Movie AF transition speed, integer 1 to 7"),
+      af_subject_shift_sensitivity: focusValue.optional().describe("Movie AF subject shift sensitivity, integer 1 to 5"),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  (args) => run(async () => text(await setFocus(camera, args))),
+);
+
+server.registerTool(
+  "half_press",
+  {
+    title: "Half-press the shutter button",
+    description:
+      "Presses the shutter button halfway (S1), waits hold_ms, reads the focus state (FocusIndication), then releases. " +
+      "Takes no picture.",
+    inputSchema: { hold_ms: z.number().int().min(0).max(5000).default(1000).describe("How long to hold, in ms") },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  ({ hold_ms }) => run(async () => text(await halfPress(camera, hold_ms))),
 );
 
 server.registerTool(

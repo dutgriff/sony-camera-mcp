@@ -15,7 +15,7 @@ export type Property = {
   setValues?: number[];
 };
 
-type SetResult = {
+export type SetResult = {
   before: Property;
   after: Property;
   changed: boolean;

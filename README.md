@@ -12,6 +12,8 @@ The server is a thin read/set layer: it returns camera state and errors as repor
 |---|---|
 | `camera_status` | Mode dial, recording state, battery, card time left, and white balance, ISO, aperture, shutter speed and exposure compensation. Each setting is marked settable or not, as the camera reports it. |
 | `camera_report` | Full settings readout in plain words, grouped by area (exposure, colour, focus, drive, movie, lens, status), with options for each settable value. Pass `groups` to read only some areas. Read-only. |
+| `set_focus` | Set focus mode, focus area, subject recognition, recognition target, eye, AF tracking sensitivity (stills), movie AF transition speed (1–7) and movie AF subject shift sensitivity (1–5). Takes the labels `camera_report` shows; values must be in the camera's allowed list. Read back. |
+| `half_press` | Half-presses the shutter button (S1) for `hold_ms`, reads the focus state, releases. Takes no picture. |
 | `get_setting_options` | The values the camera accepts right now for one setting. |
 | `set_white_balance` | Set a Kelvin value (2500–9900 K) or a preset (`auto`, `daylight`, `tungsten`, …). Read back to confirm. |
 | `set_awb_lock` | Lock or unlock the white balance that auto white balance has chosen. |
