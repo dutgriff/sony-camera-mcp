@@ -48,14 +48,6 @@ export const EXPOSURE_MODES: Record<number, string> = {
   0x805e: "S&Q Flexible Exposure",
 };
 
-/** Exposure letter (P/A/S/M/Auto) for a raw ExposureProgramMode value. */
-function exposureLetter(mode: number | undefined): "P" | "A" | "S" | "M" | "AUTO" | "OTHER" {
-  if (mode === undefined) return "OTHER";
-  const name = EXPOSURE_MODES[mode] ?? "";
-  if (name.includes("Auto")) return "AUTO";
-  const m = name.match(/\b([PASM])\b/);
-  return m ? (m[1] as "P" | "A" | "S" | "M") : "OTHER";
-}
 
 export const WHITE_BALANCE_PRESETS: Record<string, number> = {
   auto: 0x0000,
@@ -203,49 +195,11 @@ export class Camera {
     return (await this.getProperties([name]))[name];
   }
 
-  private async exposureMode(): Promise<number | undefined> {
-    const p = await this.getProperty("ExposureProgramMode");
-    return typeof p.current === "number" ? p.current : undefined;
-  }
-
-  /** Why a property can't be set right now, in terms the user can act on. */
-  async notSettableReason(propertyName: string): Promise<string> {
-    const mode = await this.exposureMode();
-    const modeName = mode !== undefined ? (EXPOSURE_MODES[mode] ?? `mode 0x${mode.toString(16)}`) : "unknown mode";
-    const letter = exposureLetter(mode);
-    const dial = `The mode dial is at ${modeName}.`;
-    switch (propertyName) {
-      case "FNumber":
-        return `${dial} Aperture can only be set in A or M. Turn the mode dial to A or M.`;
-      case "ShutterSpeed":
-        return `${dial} Shutter speed can only be set in S or M. Turn the mode dial to S or M.`;
-      case "IsoSensitivity":
-      case "ExposureBiasCompensation":
-      case "WhiteBalance":
-      case "Colortemp":
-      case "AWBL":
-        if (letter === "AUTO")
-          return `${dial} In Intelligent Auto the camera controls this itself. Turn the mode dial to P, A, S or M.`;
-        if (propertyName === "Colortemp") return `Color temperature only applies when white balance is set to color temperature.`;
-        if (propertyName === "AWBL") return `Auto white balance lock only applies when white balance is Auto.`;
-        return `${dial} The camera does not allow changing this right now (it may be locked by another setting or by recording).`;
-      default:
-        return `${dial} The camera does not allow changing this right now.`;
-    }
-  }
-
   async setProperty(name: string, value: number): Promise<SetResult> {
     await this.ensureConnected();
-    try {
-      const first = await this.bridge.call<SetResult>("set", { name, value });
-      if (first.confirmed || first.after.kind !== "list") return first;
-      return await this.correctByStepping(name, value, first);
-    } catch (e) {
-      if (e instanceof BridgeError && e.code === "NOT_SETTABLE") {
-        throw new BridgeError("NOT_SETTABLE", `${e.message} ${await this.notSettableReason(name)}`, e.data);
-      }
-      throw e;
-    }
+    const first = await this.bridge.call<SetResult>("set", { name, value });
+    if (first.confirmed || first.after.kind !== "list") return first;
+    return await this.correctByStepping(name, value, first);
   }
 
   /**
@@ -288,8 +242,7 @@ export class Camera {
     const settable = async (name: string) => {
       const prop = p[name];
       if (!prop?.available) return " [not available]";
-      if (prop.setEnabled) return " [settable]";
-      return ` [not settable: ${await this.notSettableReason(name)}]`;
+      return prop.setEnabled ? " [settable]" : " [not settable]";
     };
 
     lines.push(`Camera: ${info.model} (${info.id}), connected over USB`);
@@ -304,7 +257,7 @@ export class Camera {
     lines.push(`Battery: ${data.batteryPercent !== undefined ? `${battery}%` : "unknown"}`);
     for (const slot of [1, 2]) {
       const t = num(`MediaSLOT${slot}_RemainingTime`);
-      if (t !== undefined && p[`MediaSLOT${slot}_RemainingTime`].available && (slot === 1 || t > 0)) {
+      if (t !== undefined && p[`MediaSLOT${slot}_RemainingTime`].available) {
         data[`slot${slot}RemainingSeconds`] = t;
         lines.push(`Card slot ${slot}: ${formatDuration(t)} of video recording time left`);
       }
@@ -313,16 +266,12 @@ export class Camera {
     const wb = num("WhiteBalance");
     data.whiteBalance = wb !== undefined ? formatWhiteBalance(wb) : undefined;
     lines.push(`White balance: ${data.whiteBalance ?? "unknown"}${await settable("WhiteBalance")}`);
-    const kelvin = num("Colortemp");
-    if (wb === WHITE_BALANCE_PRESETS.color_temperature && kelvin) {
-      data.colorTemperatureK = kelvin;
-      lines.push(`Color temperature: ${kelvin} K${await settable("Colortemp")}`);
-    }
-    if (wb === WHITE_BALANCE_PRESETS.auto) {
-      const awbl = num("AWBL");
-      data.awbLock = awbl === 2 ? "locked" : awbl === 1 ? "unlocked" : "unknown";
-      lines.push(`Auto white balance lock: ${data.awbLock}${await settable("AWBL")}`);
-    }
+    const kelvin = p.Colortemp?.getEnabled === false ? undefined : num("Colortemp");
+    data.colorTemperatureK = kelvin;
+    lines.push(`Color temperature: ${kelvin !== undefined ? `${kelvin} K` : "not readable"}${await settable("Colortemp")}`);
+    const awbl = num("AWBL");
+    data.awbLock = awbl === 2 ? "locked" : awbl === 1 ? "unlocked" : "unknown";
+    lines.push(`Auto white balance lock: ${data.awbLock}${await settable("AWBL")}`);
     const iso = num("IsoSensitivity");
     data.iso = iso !== undefined ? formatIso(iso) : undefined;
     lines.push(`ISO: ${data.iso ?? "unknown"}${await settable("IsoSensitivity")}`);
@@ -365,8 +314,8 @@ export class Camera {
       }
     };
     const current =
-      setting === "color_temperature" && !prop.getEnabled
-        ? "not in use (white balance is not set to color temperature)"
+      prop.getEnabled === false
+        ? "not readable"
         : typeof prop.current === "number"
           ? fmt(prop.current)
           : String(prop.current);
@@ -379,7 +328,7 @@ export class Camera {
       options = allowed.map(fmt);
       optionsText = options.length ? options.join(", ") : "(the camera did not list any values)";
     }
-    const settableText = prop.setEnabled ? "It can be changed now." : `It cannot be changed now: ${await this.notSettableReason(propName)}`;
+    const settableText = prop.setEnabled ? "Settable." : "Not settable.";
     return {
       text: `${setting}: currently ${current}. ${settableText}\nAllowed values: ${optionsText}`,
       data: { setting, current, settable: !!prop.setEnabled, options },
@@ -396,7 +345,7 @@ export class Camera {
       out.push(describeSet("White balance", wb, formatWhiteBalance));
       const ct = await this.setProperty("Colortemp", k);
       out.push(describeSet("Color temperature", ct, (v) => `${v} K`));
-      if (k !== args.kelvin) out.push(`(Rounded ${args.kelvin} K to ${k} K: the camera uses 100 K steps.)`);
+      if (k !== args.kelvin) out.push(`(Rounded ${args.kelvin} K to ${k} K.)`);
     } else if (args.preset) {
       const code = WHITE_BALANCE_PRESETS[args.preset];
       if (code === undefined) throw new BridgeError("INVALID_VALUE", `Unknown white balance preset "${args.preset}".`);
@@ -409,13 +358,6 @@ export class Camera {
   }
 
   async setAwbLock(locked: boolean): Promise<string> {
-    const wb = await this.getProperty("WhiteBalance");
-    if (wb.current !== WHITE_BALANCE_PRESETS.auto) {
-      throw new BridgeError(
-        "NOT_APPLICABLE",
-        `Auto white balance lock only works when white balance is Auto; it is currently ${formatWhiteBalance(wb.current as number)}, which is already fixed.`,
-      );
-    }
     const r = await this.setProperty("AWBL", locked ? 2 : 1);
     return describeSet("Auto white balance lock", r, (v) => (v === 2 ? "locked" : v === 1 ? "unlocked" : String(v)));
   }
@@ -446,7 +388,7 @@ export class Camera {
         const prop = await this.getProperty("FNumber");
         const allowed = prop.setValues ?? prop.values ?? [];
         const wanted = Math.round(args.aperture! * 100);
-        const target = allowed.length ? nearest(allowed.filter((v) => v < 0xfffd), wanted) : wanted;
+        const target = pickExact(wanted, allowed, 5, `f/${args.aperture}`, formatAperture);
         return describeSet("Aperture", await this.setProperty("FNumber", target), formatAperture);
       });
     }
@@ -463,7 +405,8 @@ export class Camera {
         const prop = await this.getProperty("ExposureBiasCompensation");
         const allowed = prop.setValues ?? prop.values ?? [];
         const wanted = Math.round(args.exposure_compensation! * 1000);
-        const target = allowed.length ? nearest(allowed, wanted) : wanted;
+        // -0.7 and -0.3 are how the camera writes -2/3 and -1/3 EV, so match within 50 units.
+        const target = pickExact(wanted, allowed, 50, `${args.exposure_compensation} EV`, formatEv);
         return describeSet("Exposure compensation", await this.setProperty("ExposureBiasCompensation", target), formatEv);
       });
     }
@@ -486,7 +429,7 @@ export class Camera {
     const ok = (action === "start") === (r.recordingState === 1);
     return ok
       ? `Recording ${action === "start" ? "started" : "stopped"}. Camera reports: ${state}.`
-      : `Sent the ${action} command, but the camera reports: ${state}. Check the camera (card inserted, not in a menu, movie mode).`;
+      : `Sent the ${action} command. Camera reports: ${state}.`;
   }
 }
 
@@ -498,11 +441,15 @@ function describeSet(label: string, r: SetResult, fmt: (v: number) => string): s
   const after = fmt(r.after.current as number);
   if (!r.changed) return `${label}: already ${after} (no change needed).`;
   if (r.confirmed) return `${label}: ${before} → ${after} (confirmed by reading it back).`;
-  return `${label}: changed from ${before}, but the camera is now at ${after}, not the requested value. That value is probably not available in the camera's current mode or frame rate (e.g. 1/48 is only offered for 24p); ${after} is the closest it would take.`;
+  return `${label}: requested value not reached. Before: ${before}. Camera now reports: ${after}.`;
 }
 
-function nearest(values: number[], wanted: number): number {
-  return values.reduce((best, v) => (Math.abs(v - wanted) < Math.abs(best - wanted) ? v : best), values[0]);
+/** The allowed value equal to `wanted` (within `tolerance` raw units), or an error listing the allowed values. */
+function pickExact(wanted: number, allowed: number[], tolerance: number, input: string, fmt: (v: number) => string): number {
+  if (!allowed.length) return wanted;
+  const hit = allowed.find((v) => Math.abs(v - wanted) <= tolerance);
+  if (hit !== undefined) return hit;
+  throw new BridgeError("INVALID_VALUE", `${input} is not in the camera's allowed values: ${allowed.map(fmt).join(", ")}.`);
 }
 
 function pickIso(input: string | number, allowed: number[]): number {
@@ -513,9 +460,7 @@ function pickIso(input: string | number, allowed: number[]): number {
   const exact = allowed.filter((v) => (v & 0xffffff) === wanted).sort((a, b) => a - b);
   if (exact.length) return exact[0];
   if (!allowed.length) return wanted;
-  const normal = allowed.filter((v) => (v & 0xffffff) !== 0xffffff && v >>> 24 === 0);
-  const best = nearest(normal, wanted);
-  throw new BridgeError("INVALID_VALUE", `ISO ${wanted} is not available. The closest is ${formatIso(best)}.`);
+  throw new BridgeError("INVALID_VALUE", `ISO ${wanted} is not in the camera's allowed values: ${allowed.map(formatIso).join(", ")}.`);
 }
 
 function pickShutter(input: string, allowed: number[]): number {
@@ -534,7 +479,7 @@ function pickShutter(input: string, allowed: number[]): number {
     Math.abs(Math.log(shutterSeconds(v) / seconds)) < Math.abs(Math.log(shutterSeconds(b) / seconds)) ? v : b,
   );
   if (Math.abs(Math.log(shutterSeconds(best) / seconds)) > 0.05) {
-    throw new BridgeError("INVALID_VALUE", `Shutter speed ${input} is not available. The closest is ${formatShutter(best)}.`);
+    throw new BridgeError("INVALID_VALUE", `Shutter speed ${input} is not in the camera's allowed values: ${candidates.map(formatShutter).join(", ")}.`);
   }
   return best;
 }

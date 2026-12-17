@@ -112,28 +112,18 @@ export async function settingsReport(camera: Camera, groupIds?: string[]): Promi
   const groups = groupIds?.length ? GROUPS.filter((g) => groupIds.includes(g.id)) : GROUPS;
   const names = groups.flatMap((g) => g.entries.map((e) => e.prop));
   const props = await camera.getProperties(names);
-  const out: string[] = [
-    "Values marked [settable] can be changed from the computer right now; the rest follow the camera's own controls or other settings.",
-  ];
+  const out: string[] = [];
   for (const g of groups) {
-    const lines: string[] = [];
-    const missing: string[] = [];
+    out.push(`\n## ${g.title}`);
     for (const entry of g.entries) {
       const p = props[entry.prop];
-      if (!p?.available || p.getEnabled === false) {
-        missing.push(entry.label);
+      if (!p?.available) {
+        out.push(`- ${entry.label}: not available`);
         continue;
       }
-      const value = decodeValue(entry.decode, p.current, p);
-      if (value === "n/a" && !p.setEnabled) {
-        missing.push(entry.label);
-        continue;
-      }
-      lines.push(`- ${entry.label}: ${value}${describeOptions(entry, p)}`);
+      const value = p.getEnabled === false ? "not readable" : decodeValue(entry.decode, p.current, p);
+      out.push(`- ${entry.label}: ${value}${describeOptions(entry, p)}`);
     }
-    out.push(`\n## ${g.title}`);
-    out.push(...lines);
-    if (missing.length) out.push(`- Not in use in this mode: ${missing.join(", ")}`);
   }
   return out.join("\n");
 }

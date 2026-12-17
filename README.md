@@ -6,16 +6,18 @@ Tested with the Sony A7 IV (ILCE-7M4) on an Apple silicon Mac running macOS 27, 
 
 ## Tools
 
+The server is a thin read/set layer: it returns camera state and errors as reported and gives no advice. Invalid values are rejected with the camera's allowed values.
+
 | Tool | What it does |
 |---|---|
-| `camera_status` | Mode dial, recording state, battery, card time left, and white balance, ISO, aperture, shutter speed and exposure compensation. Each setting is marked settable or not, with what to change on the camera if not. |
+| `camera_status` | Mode dial, recording state, battery, card time left, and white balance, ISO, aperture, shutter speed and exposure compensation. Each setting is marked settable or not, as the camera reports it. |
 | `camera_report` | Full settings readout in plain words, grouped by area (exposure, colour, focus, drive, movie, lens, status), with options for each settable value. Pass `groups` to read only some areas. Read-only. |
 | `get_setting_options` | The values the camera accepts right now for one setting. |
 | `set_white_balance` | Set a Kelvin value (2500–9900 K) or a preset (`auto`, `daylight`, `tungsten`, …). Read back to confirm. |
 | `set_awb_lock` | Lock or unlock the white balance that auto white balance has chosen. |
 | `set_exposure` | Set ISO, aperture, shutter speed and/or exposure compensation, as far as the mode dial allows. |
 | `get_live_view_frame` | One live view JPEG, so the assistant can look at the scene. |
-| `start_recording` / `stop_recording` | Movie recording. The tool description tells the assistant to start only when you explicitly ask. |
+| `start_recording` / `stop_recording` | Start or stop movie recording; reports the camera's recording state. |
 
 ## Requirements
 
@@ -62,9 +64,7 @@ Sony cameras only accept remote changes that the physical mode dial allows:
 | S | ✓ | – | ✓ | ✓ |
 | M | ✓ | ✓ | ✓ | ✓ |
 
-For long recordings, use **M** with a fixed ISO and a fixed Kelvin white balance.
-
-Note on shutter speed: in movie mode the A7 IV lists 1/48 and 1/96 even when the frame rate doesn't use them, and it applies a change as a number of notches counted in that list. A direct jump can therefore overshoot. `set_exposure` corrects this by stepping one notch at a time until it reaches the requested value, and says so if the value isn't available in the current frame rate.
+Note on shutter speed: in movie mode the A7 IV lists 1/48 and 1/96 even when the frame rate doesn't use them, and it applies a change as a number of notches counted in that list. A direct jump can therefore overshoot. `set_exposure` corrects this by stepping one notch at a time until it reaches the requested value. If the value is not reached, it reports what the camera ended up at.
 
 ## How it works
 

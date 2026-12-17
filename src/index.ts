@@ -35,7 +35,7 @@ server.registerTool(
     description:
       "Connects to the Sony camera over USB if needed and reports its state: mode dial position, recording state, battery, " +
       "card time left, and the current white balance, color temperature, ISO, aperture, shutter speed and exposure " +
-      "compensation, each marked settable or not (with what the user must change on the camera if not). Start here.",
+      "compensation, each marked settable or not as the camera reports it.",
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
   () =>
@@ -53,7 +53,7 @@ server.registerTool(
       "Reads the camera's settings in plain words, grouped by area: " +
       GROUPS.map((g) => `${g.id} (${g.title.toLowerCase()})`).join(", ") +
       ". Each value is marked [settable] with its options when the camera reports it can be changed. Read-only. " +
-      "Pass groups to read only some areas; omit it for everything (about 120 lines).",
+      "Pass groups to read only some areas; omit it for all.",
     inputSchema: {
       groups: z.array(z.enum(GROUP_IDS)).optional().describe("Areas to include; default all"),
     },
@@ -82,9 +82,8 @@ server.registerTool(
   {
     title: "Set white balance",
     description:
-      "Sets a fixed white balance so colors don't drift during a recording. Give either a Kelvin color temperature " +
-      "(2500 to 9900 K, 100 K steps; e.g. about 5600 K for daylight, about 3200 K for warm tungsten light) or a preset. " +
-      "Use preset 'auto' to go back to auto white balance. The result is read back from the camera to confirm.",
+      "Sets white balance to a Kelvin color temperature (2500 to 9900 K, rounded to 100 K; switches white balance to " +
+      "color temperature mode first) or to a preset. The result is read back from the camera.",
     inputSchema: {
       kelvin: z.number().int().min(2500).max(9900).optional().describe("Color temperature in Kelvin"),
       preset: z
@@ -102,8 +101,7 @@ server.registerTool(
   {
     title: "Lock or unlock auto white balance",
     description:
-      "Freezes (locked: true) or releases (locked: false) the white balance that auto white balance has chosen at this " +
-      "moment. Only applies while white balance is Auto. Quick alternative to choosing a Kelvin value.",
+      "Sets the auto white balance lock (AWBL): locked: true or false. The result is read back from the camera.",
     inputSchema: { locked: z.boolean() },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
@@ -115,9 +113,8 @@ server.registerTool(
   {
     title: "Set exposure",
     description:
-      "Sets any of ISO, aperture, shutter speed and exposure compensation. Which ones the camera accepts depends on " +
-      "the physical mode dial (aperture needs A or M, shutter speed needs S or M, nothing can be set in Intelligent " +
-      "Auto); the tool explains what to change on the camera when a value can't be set. Each change is read back.",
+      "Sets any of ISO, aperture, shutter speed and exposure compensation. Values must be in the camera's allowed list; " +
+      "camera errors are returned as reported. Each change is read back.",
     inputSchema: {
       iso: z.union([z.literal("AUTO"), z.number().int().positive()]).optional().describe('ISO number, or "AUTO"'),
       aperture: z.number().positive().optional().describe("f-number, e.g. 2.8"),
@@ -134,8 +131,7 @@ server.registerTool(
   {
     title: "Get a live view frame",
     description:
-      "Returns the current live view image from the camera as a JPEG, so you can look at the scene: judge color " +
-      "casts, mixed lighting, exposure and framing, and recommend white balance and exposure settings.",
+      "Returns the current live view image from the camera as a JPEG.",
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
   () =>
@@ -155,9 +151,7 @@ server.registerTool(
   {
     title: "Start video recording",
     description:
-      "Starts movie recording on the camera's memory card. Only call this after the user has explicitly asked to start " +
-      "recording in this conversation, and confirm with them first if there is any doubt. Check camera_status first " +
-      "(card time left, battery, settings locked as intended).",
+      "Starts movie recording on the camera's memory card and reports the camera's recording state.",
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   () => run(async () => text(await camera.movieRecord("start"))),
@@ -167,7 +161,7 @@ server.registerTool(
   "stop_recording",
   {
     title: "Stop video recording",
-    description: "Stops movie recording. Only call this when the user asks to stop.",
+    description: "Stops movie recording and reports the camera's recording state.",
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   () => run(async () => text(await camera.movieRecord("stop"))),
