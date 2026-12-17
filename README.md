@@ -30,6 +30,10 @@ The server is a thin read/set layer: it returns camera state and errors as repor
 
 Card delete and format, all resets, power off, pixel mapping, sensor cleaning, and the camera button/dial/menu-key presses that could reach them are disabled on purpose. The code is kept; `src/disabled.ts` lists each with its reason. Those tools are not registered, `set_setting` refuses the listed properties, and the server's instructions tell the model they are disabled for safety and must be done on the camera. Re-enable one by removing its entry and rebuilding.
 
+## When the camera won't connect
+
+If connecting fails, the error also names any process that holds the camera's USB device, read with `ioreg`. When that process is macOS's `ptpcamerad`, the error also names the apps connected to it, read from the system log. Example: "held by another process: ptpcamerad (pid 17259), for Preview (pid 16317)". This runs only after a failed connect and changes nothing. Seen on 2026-12-17: an open Preview window makes `ptpcamerad` take the camera, and Sony's SDK then times out.
+
 ## Requirements
 
 - macOS on Apple silicon or Intel, with the Xcode Command Line Tools (`xcode-select --install`). Full Xcode and CMake are not needed.

@@ -1,8 +1,9 @@
 import { homedir } from "node:os";
+import { describeUsbHolder } from "./usbholder.js";
 import { join } from "node:path";
 // Camera-level operations on top of the bridge: decoding Sony's raw property values into
 // readable form, encoding requests back, and explaining why a setting can't be changed.
-import type { BridgeClient } from "./bridge.js";
+import { BridgeError, type BridgeClient } from "./bridge.js";
 
 export type Property = {
   name: string;
@@ -133,7 +134,16 @@ export class Camera {
   async ensureConnected(): Promise<{ model: string; id: string }> {
     const status = await this.bridge.call<{ connected: boolean; model: string; id: string }>("status");
     if (status.connected) return status;
-    const r = await this.bridge.call<{ model: string; id: string }>("connect", { mode: this.mode }, 30000);
+    let r: { model: string; id: string };
+    try {
+      r = await this.bridge.call<{ model: string; id: string }>("connect", { mode: this.mode }, 30000);
+    } catch (e) {
+      if (e instanceof BridgeError && (e.code === "CONNECT_FAILED" || e.code === "NO_CAMERA")) {
+        const holder = await describeUsbHolder();
+        if (holder) throw new BridgeError(e.code, `${e.message} ${holder}`, e.data);
+      }
+      throw e;
+    }
     // SDK-side post-view setup (SetSaveInfo to ~/Downloads, RAM transfer, and EnablePostView in remote_transfer mode).
     await this.bridge.call("post_view_setup", { dir: join(homedir(), "Downloads") });
     return r;
