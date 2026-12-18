@@ -31,5 +31,9 @@
     "typescript": "^7.0.2"
   },
   "license": "MIT",
-  "author": "Dustin Griffith"
+  "author": "Dustin Griffith",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dutgriff/sony-camera-mcp.git"
+  }
 }

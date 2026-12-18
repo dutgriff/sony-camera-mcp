@@ -29,7 +29,7 @@ Sony doesn't allow the SDK to be shared, so you have to download it yourself.
 ### 2. Download and build this project
 
 ```sh
-git clone <this repository's URL> sony-camera-mcp
+git clone https://github.com/dutgriff/sony-camera-mcp.git
 cd sony-camera-mcp
 npm install
 SONY_CRSDK_DIR="/path/to/CrSDK_v2.02.00_20260610a_Mac" npm run build
