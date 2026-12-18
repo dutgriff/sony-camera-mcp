@@ -7,6 +7,7 @@
 //
 // Only JSON goes to stdout. Anything the SDK prints is redirected to stderr, which is also
 // where the bridge writes its own logs.
+#include <csignal>
 #include <unistd.h>
 
 #include <atomic>
@@ -897,7 +898,20 @@ static Value dispatch(const std::string& method, const Value& params) {
     fail("UNKNOWN_METHOD", "Unknown method: " + method);
 }
 
+static void onTerminate(int) {
+    // Nothing to do here: without SA_RESTART the blocking stdin read fails with EINTR, the main
+    // loop ends, and the camera is disconnected cleanly below.
+}
+
 int main() {
+    struct sigaction sa {};
+    sa.sa_handler = onTerminate;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;  // no SA_RESTART
+    sigaction(SIGTERM, &sa, nullptr);
+    sigaction(SIGINT, &sa, nullptr);
+    sigaction(SIGHUP, &sa, nullptr);
+
     // Keep a private handle to the real stdout for JSON, then point fd 1 at stderr so
     // nothing else (SDK diagnostics, stray prints) can corrupt the protocol stream.
     int jsonFd = dup(STDOUT_FILENO);
@@ -935,7 +949,7 @@ int main() {
         }
     }
 
-    // stdin closed: the MCP server is shutting down.
+    // stdin closed or a termination signal: the MCP server is shutting down.
     try {
         methodDisconnect(Value());
     } catch (...) {

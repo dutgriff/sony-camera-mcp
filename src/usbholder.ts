@@ -34,6 +34,20 @@ async function processName(pid: number): Promise<string | undefined> {
   }
 }
 
+/** The process that started a sony-bridge (another sony-camera-mcp server), with its start time. */
+async function parentOf(pid: number): Promise<string[]> {
+  try {
+    const { stdout } = await run("/bin/ps", ["-o", "ppid=", "-p", String(pid)], { timeout: 5000 });
+    const ppid = Number(stdout.trim());
+    if (!ppid) return [];
+    const r = await run("/bin/ps", ["-o", "lstart=,command=", "-p", String(ppid)], { timeout: 5000 });
+    const line = r.stdout.trim();
+    return line ? [`pid ${ppid}, started ${line.slice(0, 24).trim()}: ${line.slice(24).trim().slice(0, 120)}`] : [];
+  } catch {
+    return [];
+  }
+}
+
 /** A sentence naming the camera's USB holder, or undefined if none is found. */
 export async function describeUsbHolder(): Promise<string | undefined> {
   let owners: { pid: number; name: string }[];
@@ -65,6 +79,7 @@ export async function describeUsbHolder(): Promise<string | undefined> {
         clients = [];
       }
     }
+    if (o.name === "sony-bridge") clients = await parentOf(o.pid);
     parts.push(`${o.name} (pid ${o.pid})${clients.length ? `, for ${clients.join(", ")}` : ""}`);
   }
   return `The camera's USB device is held by another process: ${parts.join("; ")}.`;

@@ -20,7 +20,15 @@ import { DISABLED_TOOLS, disabledSummary } from "./disabled.js";
 
 const server = new McpServer(
   { name: "sony-camera", version: "0.1.0" },
-  { instructions: `Controls a Sony camera through Sony's Camera Remote SDK. ${disabledSummary()}` },
+  {
+    instructions:
+      "Controls a Sony camera over USB through Sony's Camera Remote SDK. " +
+      "Connection: the first camera tool call connects (or call connect_camera). The connection stays open until " +
+      "disconnect_camera is called or this server exits. While it is open, no other app or session can use the camera. " +
+      "At the start of a session, ask the user when they want you to disconnect (for example when the task is done), " +
+      "and call disconnect_camera then. " +
+      disabledSummary(),
+  },
 );
 
 // Tools in DISABLED_TOOLS are not registered (see src/disabled.ts).
@@ -103,6 +111,45 @@ registerTool(
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   ({ name, value }) => run(async () => text(await setSetting(camera, name, value))),
+);
+
+registerTool(
+  "connect_camera",
+  {
+    title: "Connect to the camera",
+    description:
+      "Connects to the first camera found over USB (SDK Connect), in remote mode unless mode is given. Other camera tools " +
+      "also connect on first use. The connection stays open until disconnect_camera is called or the server exits; " +
+      "while it is open no other app or session can use the camera. If already connected, reports the connection.",
+    inputSchema: { mode: z.enum(["remote", "remote_transfer"]).optional() },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  ({ mode }) =>
+    run(async () => {
+      if (mode && mode !== camera.mode) {
+        const r = await camera.setMode(mode);
+        return text(`Connected to ${r.model} in ${mode} mode.`);
+      }
+      const r = await camera.ensureConnected();
+      return text(`Connected to ${r.model} in ${camera.mode} mode.`);
+    }),
+);
+
+registerTool(
+  "disconnect_camera",
+  {
+    title: "Disconnect from the camera",
+    description:
+      "Disconnects from the camera (SDK Disconnect) so other apps and sessions can use it. A later camera tool call " +
+      "connects again.",
+    inputSchema: {},
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  () =>
+    run(async () => {
+      const r = await bridge.call<{ connected: boolean }>("disconnect");
+      return text(r.connected ? "Still connected." : "Disconnected from the camera.");
+    }),
 );
 
 registerTool(
